@@ -110,8 +110,11 @@ Field order, receiver naming, small consumer-side interfaces, where generics pay
 
 ## API Design (MUST for HTTP services)
 
-- RESTful style, resources use plural nouns: /users, /orders
-- Version prefix: /v1, /v2
+- RESTful style, resources use plural nouns: `/users`, `/orders`
+- Route prefixes (never bare `/v1/...`):
+  - Service's own API (first-party / UI): `/api/v1/...`, `/api/v2/...`
+  - Cross-app OpenAPI (when a service also exposes an integration surface for other apps):
+    `/openapi/v1/...`, `/openapi/v2/...`, with its OpenAPI/Swagger docs at `/openapi/docs`
 - JSON field names: snake_case
 - Unified response / error body: single source in `references/http.md` → "Response"
 - Timestamps: ISO 8601 UTC

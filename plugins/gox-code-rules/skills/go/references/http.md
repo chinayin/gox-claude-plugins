@@ -1,7 +1,7 @@
 # HTTP Service Standards (gin)
 
 Use [gin-gonic/gin](https://github.com/gin-gonic/gin) for HTTP services.
-The wire contracts (RESTful, `/v1`, snake_case, health probes) live in
+The wire contracts (RESTful, `/api/v1` & `/openapi/v1`, snake_case, health probes) live in
 `rules.md` → "API Design" / "Microservice Governance" and are **framework-independent**;
 this file is the **handler-level** standard — engine setup, handler shape, where request-scoped
 values live, logging, id and trace propagation, middleware set, testing — and the **single
@@ -67,7 +67,7 @@ func NewServer(addr string) *Server {
     gin.SetMode(gin.ReleaseMode)
 
     engine := gin.New()                  // NOT gin.Default()
-    engine.RedirectTrailingSlash = false // "/v1/users/" is 404, not a 301
+    engine.RedirectTrailingSlash = false // "/api/v1/users/" is 404, not a 301
     engine.RedirectFixedPath = false     // no case/slash "fixing" redirects
     engine.HandleMethodNotAllowed = true // wrong method is 405, not 404
     // See "Logging" and "Request ID and Trace Propagation" for each of these.
@@ -181,7 +181,7 @@ and readiness probes fire every few seconds and must not be logged.
 
 One record per request, carrying at minimum method, route, status, duration, and the ids from
 the next section. Use `c.FullPath()` for the route — the **registered template**
-(`/v1/users/:id`), never the raw URL, or log-label cardinality explodes.
+(`/api/v1/users/:id`), never the raw URL, or log-label cardinality explodes.
 
 ## Routing (MUST)
 
@@ -189,14 +189,24 @@ the next section. Use `c.FullPath()` for the route — the **registered template
   inside handler packages. Reason is security, not taste: "which endpoints are behind the
   authz middleware" must be answerable by reading one file, not by grepping ten packages.
   Avoid the `RegisterRoutes(g *gin.RouterGroup)` pattern for that reason.
-- Resources are plural nouns behind a version prefix: `/v1/users`, `/v1/orders`.
+- Resources are plural nouns behind the `/api/v1` prefix: `/api/v1/users`, `/api/v1/orders`
+  (never bare `/v1/...`). When a service also exposes a cross-app OpenAPI surface, mount it
+  as a separate group under `/openapi/v1/...` (with docs at `/openapi/docs`, and matching
+  `/openapi/v1/...` paths in any protobuf `google.api.http` annotations) rather than mixing
+  it into `/api/v1/...`.
+- **Separate auth groups for `/api/v1/*` and `/openapi/v1/*`**: the two surfaces serve
+  different callers and usually have different auth models (e.g. token auth on
+  `/openapi/v1/*` vs session/SSO or internal-only access on `/api/v1/*`). Attach each
+  surface's auth middleware to its own `gin.RouterGroup` in the single route-registration
+  file, and document the auth boundary in `docs/ARCHITECTURE.md` so reverse proxies /
+  gateways do not assume `/api/v1/*` and `/openapi/v1/*` share one rule.
 - Path params use `:name`. A route match is **not** validation — the handler MUST still
   check emptiness/format of every param it reads.
 - **Router-tree caveat**: gin's tree is httprouter-derived; a static segment and a wildcard
-  segment as siblings (`/v1/users/export` next to `/v1/users/:id`) has historically
+  segment as siblings (`/api/v1/users/export` next to `/api/v1/users/:id`) has historically
   panicked at registration and behaves differently across gin versions. Before adding the
   first such route, verify with a 20-line spike; if it panics, change the path shape
-  (`/v1/users:export`) rather than restructuring the resource.
+  (`/api/v1/users:export`) rather than restructuring the resource.
 - Wrap legacy `http.Handler` implementations with `gin.WrapH` instead of rewriting them
   (webhook/callback endpoints are usually not worth converting).
 
@@ -463,7 +473,7 @@ leak or a silent wrong answer.
 func newTestEngine(h *UserHandler) *gin.Engine {
     gin.SetMode(gin.TestMode)
     e := gin.New()
-    e.GET("/v1/users/:id", h.HandleDetail)
+    e.GET("/api/v1/users/:id", h.HandleDetail)
     return e
 }
 ```

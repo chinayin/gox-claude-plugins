@@ -105,6 +105,10 @@ marketplace 新增 `diagram-design`（cathrynlavery/diagram-design，MIT），�
 
 ## gox-code-rules
 
+### 0.10.3 — 2026-12-02
+
+- `go` 技能（`references/rules.md`、`references/http.md`）统一 HTTP 路由前缀约定：服务自身 API 固定使用 `/api/v1/...`、`/api/v2/...`（不再允许裸 `/v1/...`）；需要对外提供跨应用联动的 OpenAPI 时独立挂在 `/openapi/v1/...`、`/openapi/v2/...`（文档挂 `/openapi/docs`，protobuf `google.api.http` 标注同步带该前缀），两套路由分别挂载各自的 `gin.RouterGroup` 鉴权中间件并在 `docs/ARCHITECTURE.md` 中写明边界。
+
 ### 0.10.2 — 2026-11-26
 
 - 会话提醒、子代理提醒和 pi 扩展里 `go` 的路由改为以 Go 代码为前提：配置、环境变量、密钥只在"Go 代码读取它们"时才指向 `go`，并写明没有 Go 改动的配置文件不需要技能。此前这三项与 Go 代码并列，写 compose 或 `.env.example` 也会加载 `go`（Haiku 评估中 3/3）。评估结果见 `tests/evals/mock-secret/README.md`。

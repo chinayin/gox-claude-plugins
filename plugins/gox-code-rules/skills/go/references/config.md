@@ -1,210 +1,95 @@
-
 # Configuration Management Standards (gox/config)
 
-Use [github.com/chinayin/gox/config](https://github.com/chinayin/gox) exclusively for configuration loading.
-Never use raw `os.Getenv` for structured config, never use viper directly in business code.
+Use [github.com/chinayin/gox/config](https://github.com/chinayin/gox) (`v1.1.0+`, built on `koanf/v2` + `mapstructure/v2`) exclusively for structured configuration. Never use `viper` directly or bare `os.Getenv` in business code.
 
-## Loading Mechanism
+## Loading & Priority
 
-gox/config is built on Viper. Loading priority from low to high:
+> Closer to the running instance = higher priority.
 
-1. struct tag `default:"value"` — in-code defaults
-2. Main config file `config/<app>.yaml` — project convention
-3. Local override `config/<app>.local.yaml` — gitignored, for dev environment
-4. Environment variables — auto-mapped, used for Docker/K8s overrides
+```text
+config/<app>.yaml (repo defaults)
+  < Remote providers (Nacos, optional)
+    < config/<app>.local.yaml (local dev override, gitignored)
+      < ENV overrides
+```
+
+*(Advanced options: `WithDefaultYAML` sits below the main file for `//go:embed` single-binary CLIs; `WithOverlayFiles` sits between the main file and remote providers.)*
 
 ```go
-loader := config.NewLoader()
+loader := config.NewLoader(
+    config.WithBootFile("config/boot.yaml"), // optional; silently skipped if absent
+    config.WithEnvPrefix("APP"),
+    config.WithEnvDelimiter("__"),
+    config.WithStrictKeys(),
+)
+defer loader.Close()
+
 var cfg AppConfig
-if err := loader.Load("config/server.yaml", &cfg); err != nil {
+if err := loader.LoadContext(ctx, "config/server.yaml", &cfg); err != nil {
     slog.Error("load config failed", "error", err)
     os.Exit(1)
 }
 ```
 
-## Struct Definition Rules (MUST)
+- `Loader` is stateless and safe for concurrent calls (`LoadContext`, `Render`, `RenderRedacted`).
+- Implement `config.Validatable` (`Validate() error`) on `AppConfig` for fail-fast startup checks.
+- Load multiple config files in a directory with `config.LoadDirectory[T](ctx, loader, dir)` (skips `*.local.*`).
+- Print diagnostic config trees only via `loader.RenderRedacted(ctx, path)` (masks secrets automatically).
 
-### Tag Requirements
+## Struct Definition & Naming (MUST)
 
-viper Unmarshal uses mapstructure (not yaml tag) for field mapping. Rules:
-
-- If Go field name matches YAML key (case-insensitive): **no tags needed**
-- If Go field name differs from YAML key: **`mapstructure` tag is required**
-- Add a `yaml` tag alongside `mapstructure` **only if the struct is also consumed by a non-viper
-  YAML parser** (e.g. `gopkg.in/yaml`). gox/config reads `mapstructure` only, so a `mapstructure`-only
-  struct is correct and complete for config loading.
+- **Keys & tags**: Use `snake_case` YAML keys with `mapstructure` tags (aligned with `.golangci.yml` `tagliatelle`). Add `yaml` tags only if the struct is also decoded by a separate YAML parser.
+- **Single source of truth (no `default` struct tags)**: `gox/config` v1.1.0+ has no `default:"..."` tag support. Put service defaults in the committed `config/<app>.yaml` (or `//go:embed` + `WithDefaultYAML` + `WithOptionalFile` for single-binary CLIs). Leave sensitive fields empty and optional toggles `false`.
+- **Strict typing**: `ZeroFields: true`, `WeaklyTypedInput: false`, and `WithStrictKeys()` reject unknown keys, `-1` into `uint`, and empty strings silently becoming `0`.
 
 ```go
-// Good — field name matches key, no tags needed
-type Config struct {
+type AppConfig struct {
     Server struct {
-        HTTP string `default:":8080"`
-        GRPC string `default:":9090"`
-    }
+        HTTPAddr    string        `mapstructure:"http_addr"`
+        ReadTimeout time.Duration `mapstructure:"read_timeout"`
+    } `mapstructure:"server"`
     Database struct {
-        Path string `default:"data/app.db"`
-    }
-}
-
-// Good — field name differs from key, mapstructure required
-type AgentConfig struct {
-    Agent struct {
-        NodeID string `yaml:"id" mapstructure:"id"`  // NodeID != "id"
-        Server string                                 // Server == "server", no tag needed
-        Token  string                                 // Token == "token", no tag needed
-    }
-}
-
-// Bad — field name differs but mapstructure missing, viper will lose values
-type AgentConfig struct {
-    Agent struct {
-        NodeID string `yaml:"id"`  // viper cannot map "id" to NodeID without mapstructure
-    }
+        DSN          string `mapstructure:"dsn"`
+        MaxIdleConns int    `mapstructure:"max_idle_conns"`
+    } `mapstructure:"database"`
 }
 ```
 
-### Field Naming
+## Duration Fields (MUST)
 
-YAML keys must not use snake_case (viper's `SetEnvKeyReplacer(".", "_")` creates ambiguity):
+- All timeouts, intervals, TTLs, and retention windows MUST use `time.Duration` with **unitless** `snake_case` keys (`timeout`, `poll_min`, `max_age` — never `timeout_sec` or `poll_ms`).
+- Write Go duration strings with units in YAML and ENV (`"200ms"`, `"30s"`, `"168h"`; Go has no `"d"` unit). `gox/config` decodes via `mapstructure/v2`'s `StringToTimeDurationHookFunc`.
+- **Guard against bare numbers**: Because `time.Duration` is `int64` nanoseconds, bare YAML `timeout: 30` decodes as `30ns`. In `Validate()`, reject negative values and enforce sensible minimums (e.g. `>= time.Second` or `>= time.Millisecond`) so missing units fail fast.
+- **Dynamic `map[string]any` options**: Parse via `time.ParseDuration` on strings only; explicitly error on negative values or bare numeric types (`int`/`float64`).
+- **Integer-unit APIs**: Keep `time.Duration` in config and convert at the call boundary (`max(1, int(d/time.Second))`).
 
-```yaml
-# Good — single words or abbreviations
-agent:
-  id: "node-1"
-  server: "localhost:9090"
-  token: ""
+## Environment Variables & `${<scheme>:<target>}` References
 
-# Bad — underscores conflict with hierarchy separator
-agent:
-  node_id: "node-1"       # env AGENT_NODE_ID resolves to agent.node.id
-  server_addr: "localhost" # env AGENT_SERVER_ADDR → agent.server.addr
-```
+- **Recommended ENV style**: `WithEnvPrefix("APP")` + `WithEnvDelimiter("__")` preserves `snake_case` keys cleanly (`database.max_idle_conns` → `APP__DATABASE__MAX_IDLE_CONNS`). Without a prefix, ENV overrides only existing leaf keys in the config tree (preventing `PATH`/`HOME` pollution).
+- **Unified placeholders (`${<scheme>:<target>}`)**: Supported for full values, inline strings (e.g. DSNs), and **list/slice elements** (no need to duplicate entire lists in `.local.yaml` just to inject a secret):
+  - Built-in zero-dep schemes: `${env:VAR}` and `${secretfile:/run/secrets/db_pass}` (sandboxed via Go 1.26 `os.Root`, default roots `["/run/secrets", "/etc/secrets"]`, customizable via `WithFileResolverRoots`).
+  - Remote KMS scheme (`${kms:...}`): see `references/config-remote.md`.
+  - Security guardrails: single-pass non-recursive expansion; `$$` escapes a literal `${...}`; plain `${VAR}` (no colon) is untouched; `WithAllowEnvRef(false)` by default blocks placeholder injection from ENV overrides; resolved values are auto-redacted in `RenderRedacted` and decode/validation errors.
+- **List overrides in `.local.yaml`**: YAML list overrides replace the **entire slice**, not per-element — repeat sibling fields when overriding a list in `.local.yaml`.
 
-### Default Values
+## File Structure & CLI (MUST)
 
-- Fields with sensible defaults use `default` tag
-- Sensitive fields (token/password/key path) must not have defaults, forcing explicit configuration
-- Optional feature toggles default to false/empty (not enabled unless configured)
-
-## Environment Variable Mapping
-
-Viper auto-mapping rule: `yaml.path.key` → `YAML_PATH_KEY`
-
-```
-server.http  → SERVER_HTTP
-agent.id     → AGENT_ID
-agent.token  → AGENT_TOKEN
-database.path → DATABASE_PATH
-```
-
-### When to Use Environment Variables
-
-| Scenario | Use env var | Use config file |
-|----------|-------------|-----------------|
-| Scalar secrets (single token/password/DSN) | Yes (Secret → env) | Or mounted `.local.yaml` |
-| Secrets inside a list/slice element | **No (viper cannot)** | **Yes — mounted `.local.yaml`** (see below) |
-| Certificate file paths (K8s Secret mount) | Yes | Yes |
-| Ports/Addresses (differ per environment) | Yes (override) | Yes (defaults) |
-| Engine type/strategy parameters | No | Yes |
-| Complex structures (labels/backends) | No | Yes |
-
-### Special Environment Variables Outside Config Struct
-
-Some environment variables are read directly by specific modules (e.g., security validation), not through the config struct:
-
-```go
-// These envs are read via os.Getenv inside the module, not placed in config struct
-const envRegisterToken = "REGISTER_TOKEN"  // used by agent token validator
-```
-
-Such variables must be clearly documented in the corresponding package comments.
-
-## Secrets in List/Slice Elements (viper limitation)
-
-Viper (and thus gox/config) can only map env vars to **scalar** keys. It **cannot** inject an env var
-into an element of a YAML list/slice — there is no `endpoints.0.token` or `auth.keys.0.key` env binding
-viper honors. So the env-based secret path above works for scalar fields only; **secrets that live in
-list elements cannot come from env at all.**
-
-Such secrets are provided **only via a mounted `.local.yaml`** that overrides the committed base config
-(k8s mounts a Secret as the `.local.yaml`; docker mounts an operator-filled file):
-
-```yaml
-# committed config.yaml — template, secret left empty
-endpoints:
-  - name: primary
-    url: "https://api.example.com"
-    token: ""           # provided by mounted config.local.yaml (k8s Secret / docker mount)
-
-# mounted config.local.yaml — real value
-endpoints:
-  - name: primary
-    url: "https://api.example.com"
-    token: "<real-token>"
-```
-
-**⚠️ List merge is wholesale-replace, not per-element.** When `.local.yaml` redefines a list key, viper
-**replaces the entire slice** — it does not merge by index or by a `name` field. The override file must
-repeat the **complete** entry (all sibling fields), not just the secret; otherwise the base config's
-sibling fields are silently dropped.
-
-Do **not** try to work around this with `${VAR}` string interpolation or `os.Getenv` fallbacks for
-list-element secrets — that detour is exactly what the file-based override convention exists to avoid.
-
-## File Structure (MUST)
-
-```
+```text
 config/
-├── server.yaml          # server main config
-├── server.local.yaml    # server local override (gitignored)
-├── agent.yaml           # agent main config
-└── agent.local.yaml     # agent local override (gitignored)
+├── boot.yaml          # optional infra bootstrap (Nacos / KMS)
+├── boot.local.yaml    # optional local bootstrap override (gitignored)
+├── server.yaml        # main business config (committed, no plaintext secrets)
+└── server.local.yaml  # local override (gitignored)
 ```
 
-- `.local.yaml` must be in `.gitignore`
-- Main config files are committed to the repository with all fields and comments
-
-## CLI Parameter (MUST)
-
-All cmd entry points must support `--config=<path>` parameter to specify config file path.
-
-Default path conventions:
-- Single-app project: `config/config.yaml`
-- Multi-app project: `config/<app>.yaml` (e.g., `config/server.yaml`, `config/agent.yaml`)
-
-For implementation details using cobra flags, see `references/cli.md`.
-
-## Docker / K8s Deployment
-
-```yaml
-# K8s: config files via ConfigMap, secrets via Secret
-spec:
-  containers:
-    - name: app-server
-      volumeMounts:
-        - name: config
-          mountPath: /app/config/server.yaml
-          subPath: server.yaml
-        - name: tls
-          mountPath: /app/certs
-      env:
-        - name: REGISTER_TOKEN
-          valueFrom:
-            secretKeyRef:
-              name: app-secrets
-              key: register-token
-```
+- All CLI entry points MUST support `--config=<path>` (default `config/config.yaml` for single-app repos, `config/<app>.yaml` for multi-app repos; see `references/cli.md`).
+- In Docker/K8s, mount non-secret YAML via ConfigMap and secrets via Secret files (`${secretfile:...}` or KMS ClientKey) or ENV; never bake `*.local.yaml` into images.
 
 ## Common Pitfalls
 
-### viper environment variable override not working
+- **Missing `mapstructure` tag or strict key typo**: `gox/config` reads `mapstructure` (not `yaml`); unknown keys under `WithStrictKeys()` fail with `ErrUnmarshalFailed`.
+- **`snake_case` ENV override ignored**: Forgot `WithEnvDelimiter("__")` (default `_` splits `max_idle_conns` into `max.idle.conns`).
+- **`ErrProviderNotFound` on `boot.yaml`**: Forgot the driver blank import (e.g. `_ "github.com/chinayin/gox/config/provider/nacos"`).
+- **Bare number in YAML becomes nanoseconds**: Always quote Go durations with units (`"30s"`) and enforce lower bounds in `Validate()`.
 
-Cause: when struct field name differs from yaml key, `mapstructure` tag is required. viper Unmarshal looks up mapstructure tag, not yaml tag.
-
-### Environment variable set but value is empty
-
-Cause: YAML key contains underscores, `AGENT_NODE_ID` is mapped to `agent.node.id` instead of `agent.node_id`. Solution: do not use underscores in YAML keys.
-
-### .local.yaml override not working
-
-Cause: the field is set to empty string `""` in main yaml, viper considers it already has a value and skips override. Solution: do not write the field in main yaml, or comment it out.
+> For Nacos remote providers and AliCloud KMS 3.0 (`boot.yaml`), read `references/config-remote.md`.

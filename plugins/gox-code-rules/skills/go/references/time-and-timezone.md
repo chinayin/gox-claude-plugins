@@ -4,7 +4,8 @@ Applies when time is **persisted or crosses a system boundary** (DB columns, DSN
 external timestamps, API fields, daily cutoffs) — in-process time needs none of
 this. §1/§3 apply to any engine; §2/§5/§6 are MySQL (any version), with the SQLite
 note in §2. New table: checklist §9. Migration mechanics:
-`references/db-migrations.md`.
+`references/db-migrations.md`. Config duration fields (`time.Duration`, YAML/env
+strings): `references/config.md`.
 
 ## 1. Core Invariants (everything else is a corollary)
 

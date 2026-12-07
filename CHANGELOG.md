@@ -105,6 +105,13 @@ marketplace 新增 `diagram-design`（cathrynlavery/diagram-design，MIT），�
 
 ## gox-code-rules
 
+### 0.11.0 — 2026-12-07
+
+- `go` 技能（`SKILL.md`、`references/config.md`、新增 `references/config-remote.md`、`references/time-and-timezone.md`）全面对齐 `gox/config v1.1.0`（`koanf/v2` + `mapstructure/v2`）：
+  - 统一 `snake_case` 键名 + `WithEnvPrefix` / `WithEnvDelimiter("__")` + `WithStrictKeys()`，移除旧版 Viper 与 `default` struct tag 规则，引入 `${<scheme>:<target>}` 占位符（支持 list 元素与 DSN 拼接、内置 `env` / `os.Root` 沙箱 `secretfile` 与自动脱敏）；
+  - 按需拆分 `references/config-remote.md`（独立可选 `boot.yaml`、Nacos `data_ids`/`allow_snapshot_fallback`、阿里云 KMS 3.0 `ClientKey`/`ScopedResolver`），`references/config.md` 精简 71% 降低日常上下文开销；
+  - 统一配置时长字段规范：结构体一律使用 `time.Duration` 且键名不带单位后缀，YAML/环境变量使用带单位的 Go 时长字符串（不支持 `d`，7 天写 `"168h"`），在 `Validate()` 与动态 `map[string]any` 解析中拒绝裸数字防静默变纳秒，底层整数秒/毫秒 API 在调用边界转换，并在 `time-and-timezone.md` 补充边界指引。
+
 ### 0.10.3 — 2026-12-02
 
 - `go` 技能（`references/rules.md`、`references/http.md`）统一 HTTP 路由前缀约定：服务自身 API 固定使用 `/api/v1/...`、`/api/v2/...`（不再允许裸 `/v1/...`）；需要对外提供跨应用联动的 OpenAPI 时独立挂在 `/openapi/v1/...`、`/openapi/v2/...`（文档挂 `/openapi/docs`，protobuf `google.api.http` 标注同步带该前缀），两套路由分别挂载各自的 `gin.RouterGroup` 鉴权中间件并在 `docs/ARCHITECTURE.md` 中写明边界。

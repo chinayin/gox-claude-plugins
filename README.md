@@ -15,7 +15,7 @@ Team coding skills, subagents, and pre-push secret checks for Claude Code, Codex
 
 ## Prerequisites
 
-Hooks need Bash and jq; `gox-guard` also needs Git and [betterleaks](https://github.com/betterleaks/betterleaks).
+Hooks need Bash and jq; `gox-guard` also needs Git and [betterleaks](https://github.com/betterleaks/betterleaks) 2.x.
 On macOS:
 
 ```sh

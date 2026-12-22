@@ -43,7 +43,7 @@ Teams / Enterprise 可在 Dashboard → Plugins & MCPs → Team Marketplaces 导
 
 ### 运行依赖
 
-安装插件后，运行 Cursor 的环境需能找到 Bash、jq；guard 还需要 Git、betterleaks。macOS 可执行 `brew install jq betterleaks`；Linux 用系统包管理器安装 Bash / Git / jq，再用 `go install github.com/betterleaks/betterleaks@latest` 或官方发布的二进制安装扫描器。扫描器不在 PATH 时，可在启动 Cursor 的环境中设置绝对路径 `GOX_GUARD_BIN`。插件不会代装扫描器。
+安装插件后，运行 Cursor 的环境需能找到 Bash、jq；guard 还需要 Git、betterleaks 2.x。macOS 可执行 `brew install jq betterleaks`；Linux 用系统包管理器安装 Bash / Git / jq，再用 `go install github.com/betterleaks/betterleaks/v2@latest` 或官方发布的二进制安装扫描器。扫描器不在 PATH 时，可在启动 Cursor 的环境中设置绝对路径 `GOX_GUARD_BIN`。插件不会代装扫描器。
 
 ### 本地开发调试（可选）
 

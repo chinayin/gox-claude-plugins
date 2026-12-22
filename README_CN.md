@@ -15,7 +15,7 @@
 
 ## 运行依赖
 
-Hooks 需要 Bash、jq；`gox-guard` 还需要 Git 和 [betterleaks](https://github.com/betterleaks/betterleaks)。macOS 安装：
+Hooks 需要 Bash、jq；`gox-guard` 还需要 Git 和 [betterleaks](https://github.com/betterleaks/betterleaks) 2.x。macOS 安装：
 
 ```sh
 brew install jq betterleaks

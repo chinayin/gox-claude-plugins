@@ -6,24 +6,26 @@ description: Triage betterleaks findings — decide real secret vs false positiv
 # Secret Finding Triage
 
 The gate scans every commit being pushed that no remote has yet, one commit diff at a time. A
-finding line reads `rule  file:line  @commit  fp=<commit>:<file>:<rule>:<line>`.
+finding line reads `rule  file:line  @commit  fp=<digest>`. The digest is the SHA-256 of the
+flagged value, so one value has one digest wherever it appears. The gate needs betterleaks 2.x.
 
 ## 1. Get the full list
 
 The block message lists at most 10 findings. When it truncates, it prints the rescan command for
-the same commit range — run it as printed. Keep `--redact`; never add `--validation` (it sends the
-candidate secret to the vendor's API).
+the same commits — run it as printed. Keep `--redact`; never add `-v` / `--validate` or `-a` /
+`--analyze`: they send the candidate secret to the vendor's API, and `-v` no longer means verbose.
 
 ## 2. Judge each finding
 
-Read every flagged line in one command, run from the repo root, with the fingerprints pasted in:
+Read every flagged line in one command, run from the repo root, with the finding lines pasted in
+as printed:
 
 ```bash
-while IFS=: read -r commit rest; do
-  line="${rest##*:}"; file="${rest%:*:*}"
-  printf '%s:%s\t%s\n' "$file" "$line" "$(git show "$commit:$file" | sed -n "${line}p")"
+while IFS= read -r l; do
+  l="${l#*  }"; loc="${l%%  @*}"; commit="${l#*  @}"; commit="${commit%%  *}"
+  printf '%s\t%s\n' "$loc" "$(git show "$commit:${loc%:*}" | sed -n "${loc##*:}p")"
 done <<'EOF'
-<fingerprints, one per line>
+<finding lines, one per line>
 EOF
 ```
 
@@ -31,10 +33,10 @@ This prints the values into the transcript, which is why the gate redacts — so
 do not repeat it in replies, commit messages, or files.
 
 With more than about five findings and a cheaper subagent available, hand it this step: give it
-the fingerprints and the command, and ask for one line per finding — fingerprint, verdict (`real`,
-`false positive`, `unsure`), reason, never the value. Count `unsure` as real. Prefer a mid-tier
-model over the cheapest: a real secret passed off as a false positive is the costly mistake. What
-to ignore and what to rewrite stays your decision.
+the finding lines and the command, and ask for one line per finding — `file:line`, verdict
+(`real`, `false positive`, `unsure`), reason, never the value. Count `unsure` as real. Prefer a
+mid-tier model over the cheapest: a real secret passed off as a false positive is the costly
+mistake. What to ignore and what to rewrite stays your decision.
 
 - **Real, or you cannot tell**: a provider-format token, a random-looking value, a password next
   to a real host or account. Treat "cannot tell" as real and ask the user.
@@ -57,21 +59,25 @@ The path is not evidence. Real secrets get pasted into tests and READMEs; judge 
 | Situation | Fix |
 |---|---|
 | The line is added by a commit you are still writing or will amend | Rewrite the fake value with a `mock-` prefix (`mock-password`); if it must keep a real format, put a `betterleaks:allow` comment on that line |
-| The line is in an earlier pending commit, even if a later commit changed or deleted it | Append its fingerprint to `.betterleaksignore` |
+| The line is in an earlier pending commit, even if a later commit changed or deleted it | Append its `fp=` digest to `.betterleaksignore` |
 | A pattern other than `mock-` keeps recurring across commits | Propose a value rule in `.betterleaks.toml` to the user (below); do not edit scanner config on your own |
 
 One finding, one place: a finding the config already clears needs no ignore entry.
 
-**`.betterleaksignore`** lives at the repo root: one fingerprint per line, copied exactly from
-`fp=`; lines starting with `#` are comments — use one to say what was verified, in words: a
-comment that quotes the flagged line gets the ignore file's own commit flagged. The scanner reads
-it from the working tree, not from the commits being pushed, so it covers findings in older
+**`.betterleaksignore`** lives at the repo root: one digest per line, copied exactly from `fp=`;
+lines starting with `#` are comments — use one to say what was verified, in words: a comment that
+quotes the flagged line gets the ignore file's own commit flagged. The gate hands the scanner the
+file from the working tree, not from the commits being pushed, so it covers findings in older
 commits — push from a checkout that contains it. Commit it so teammates and CI see the same
-result. A fingerprint embeds the commit ID: finish any amend or rebase before collecting
-fingerprints. An entry clears exactly one finding; the same value in a new commit is flagged again.
+result. An entry clears that exact value everywhere — every rule, file and commit, later ones
+included — so add one only for a value you have judged fake.
 
-**`.betterleaks.toml`** is team policy, not a per-finding fix. An allowlist there clears a pattern
-in every future commit, and a careless one switches detection off — hence the user's decision.
+Entries written for betterleaks 1.x (`commit:file:rule:line`) no longer match. The scanner skips
+each one with a warning, which the block message repeats, and the finding returns: judge it again,
+then replace the old entry with the new `fp=`.
+
+**`.betterleaks.toml`** is team policy, not a per-finding fix. A filter there clears a pattern in
+every future commit, and a careless one switches detection off — hence the user's decision.
 
 - A repo without the file needs none: the gate then scans with its own default, the built-in
   rules plus the `mock-` rule below.
@@ -80,11 +86,11 @@ in every future commit, and a careless one switches detection off — hence the 
   file; `BETTERLEAKS_CONFIG` in the environment replaces both.
 - Keep `[extend]` / `useDefault = true`: without it the built-in rules are gone. The gate refuses a
   file that has neither rules nor `[extend]`.
-- Outside the gate, betterleaks 1.10 loads no config by itself: CI and terminal runs need
-  `-c .betterleaks.toml`, so a repo scanned in CI commits the file.
+- Outside the gate, betterleaks loads neither file by itself: CI and terminal runs need
+  `-c .betterleaks.toml` and `--ignore-file .betterleaksignore`, so a repo scanned in CI commits
+  both.
 - Write a value rule as a top-level `filter`, never on a path. It must sit above `[extend]`: a key
-  below a `[table]` line belongs to that table, and betterleaks 1.x then ignores it without an
-  error.
+  below a `[table]` line belongs to that table, and betterleaks then refuses to load the file.
 
 ```toml
 filter = 'matchesAny(finding["secret"], [`^mock-`])'
@@ -94,12 +100,12 @@ useDefault = true
 ```
 
 This reads "drop a finding whose value starts with `mock-`"; a provider-format token is still
-reported with that prefix, because its match starts at the token. It is checked on betterleaks 1.10.1
-and is the form v2 keeps. `[[allowlists]]` works on 1.x only; v2 refuses to load it per its
-migration guide, so move an existing one to `filter` before upgrading. After any change run
-`betterleaks config check .betterleaks.toml`, then rescan: a value that matches must disappear and
-one that does not must stay. The check matters: betterleaks 1.10.1 scans on without a `filter`
-that fails to compile and says nothing, so the mock values simply stay flagged.
+reported with that prefix, because its match starts at the token. It is checked on betterleaks
+2.0.3. A config carried over from 1.x fails to load when it still has `[[allowlists]]` or another
+removed field, and the gate then blocks every push with the scanner's error: rewrite each
+allowlist as a `filter`, following `docs/v2_migration.md` in the betterleaks repository. After any
+change run `betterleaks config check .betterleaks.toml`, then rescan: a value that matches must
+disappear and one that does not must stay.
 
 ## 5. Push again
 

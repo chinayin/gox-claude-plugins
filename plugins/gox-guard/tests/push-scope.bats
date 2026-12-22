@@ -25,17 +25,16 @@ setup() {
   unset GOX_GUARD_SKIP CURSOR_PLUGIN_ROOT CLAUDE_PLUGIN_ROOT
   cat > "$SCANNER" <<'SH'
 #!/usr/bin/env bash
+[ "$1" = version ] && { echo 2.0.3; exit 0; }
 printf '%s\n' "$PWD" >> "$SCAN_LOG"
-for arg in "$@"; do
-  case "$arg" in --log-opts=*) range="${arg#--log-opts=}" ;; esac
-done
-# 故意使用 Git 验证传入范围：只在该范围确实包含测试标记时返回发现。
-for commit in $(git rev-list $range); do
+# 故意使用 Git 验证 stdin 传入的提交清单：只在其中确实有提交包含测试标记时返回发现。
+while read -r commit; do
   if git grep -q REVIEW_SECRET "$commit" --; then
-    printf '[{"RuleID":"fixture","File":"fixture","StartLine":1,"Commit":"%s","Fingerprint":"test"}]\n' "$commit"
+    printf '{"findings":[{"rule_id":"fixture","match":{"fingerprint":"test"},"attributes":{"git.sha":"%s"},"location":{"path":"fixture","start_line":1}}],"scan":{"state":"complete"}}\n' "$commit"
     exit 1
   fi
 done
+printf '{"findings":[],"scan":{"state":"complete"}}\n'
 exit 0
 SH
   chmod +x "$SCANNER"

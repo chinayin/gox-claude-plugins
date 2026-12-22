@@ -17,7 +17,7 @@ Codex 的 marketplace 与启用配置独立于 Claude。`templates/project-setti
 
 ## Hooks 与技能边界
 
-安装或启用插件不会自动信任 hooks。在 Codex 的 `/hooks` 中审阅并信任当前定义，再开启新会话。hooks 需要 Bash、jq；`gox-guard` 还需要 Git、betterleaks。Codex 兼容 `CLAUDE_PLUGIN_ROOT`，但环境变量和协议兼容不能代替实际执行验证。参见[官方插件文档](https://developers.openai.com/plugins/build/plugins)与 [hook 信任说明](https://learn.chatgpt.com/docs/hooks)。
+安装或启用插件不会自动信任 hooks。在 Codex 的 `/hooks` 中审阅并信任当前定义，再开启新会话。hooks 需要 Bash、jq；`gox-guard` 还需要 Git、betterleaks 2.x。Codex 兼容 `CLAUDE_PLUGIN_ROOT`，但环境变量和协议兼容不能代替实际执行验证。参见[官方插件文档](https://developers.openai.com/plugins/build/plugins)与 [hook 信任说明](https://learn.chatgpt.com/docs/hooks)。
 
 规范提醒使用共享技能名；无 Skill 工具时要求读取已安装的 SKILL.md 与相关 references，宿主省略插件前缀时用裸名。技能不可用时再遵循任务说明。能发现该 hook，不代表它在 Codex 中能同样有效地引导技能加载。当前不通过 `"hooks": {}` 关闭提醒；若实际出现兼容问题，先复现，再做针对性修改。
 

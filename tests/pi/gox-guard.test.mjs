@@ -16,8 +16,12 @@ import guard from "../../.pi/extensions/gox-guard.ts";
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, "../..");
 
+// betterleaks v2 的报告：{findings, scan}；扫描完成且无发现时为 CLEAN
+const CLEAN = '{"findings":[],"scan":{"state":"complete"}}';
 const FINDING =
-  '[{"RuleID":"aws-access-key","File":"config.txt","StartLine":3,"Commit":"0123456789abcdef","Fingerprint":"0123456789abcdef:config.txt:aws-access-key:3"}]';
+  '{"findings":[{"rule_id":"aws-access-key","match":{"fingerprint":"' + "a".repeat(64) + '"},"attributes":{"git.sha":"0123456789abcdef"},"location":{"path":"config.txt","start_line":3}}],"scan":{"state":"complete"}}';
+// 替身的第一行：闸门先问版本，再扫描
+const ANSWER_VERSION = '[ "$1" = version ] && { echo 2.0.3; exit 0; }';
 
 let tmp;
 let repo;
@@ -45,10 +49,10 @@ function makeRepo() {
   git("-C", repo, "commit", "-qm", "ahead");
 }
 
-// stub 扫描器：按给定退出码退出，报告打到 stdout（模拟 -r -）
-function stubScanner(code, report = "") {
+// stub 扫描器：按给定退出码退出，报告打到 stdout（模拟 -o -）
+function stubScanner(code, report = CLEAN) {
   const bin = join(tmp, "betterleaks");
-  writeFileSync(bin, `#!/usr/bin/env bash\nprintf '%s' '${report}'\nexit ${code}\n`);
+  writeFileSync(bin, `#!/usr/bin/env bash\n${ANSWER_VERSION}\nprintf '%s' '${report}'\nexit ${code}\n`);
   chmodSync(bin, 0o755);
   process.env.GOX_GUARD_BIN = bin;
 }
@@ -164,15 +168,14 @@ test("installed pi package scans a non-HEAD source via git -C and allows a clean
   const scanner = join(tmp, "scope-scanner");
   writeFileSync(scanner, [
     "#!/usr/bin/env bash",
-    'for arg in "$@"; do',
-    '  case "$arg" in --log-opts=*) range="${arg#--log-opts=}" ;; esac',
-    "done",
-    "for commit in $(git rev-list $range); do",
+    ANSWER_VERSION,
+    "while read -r commit; do",
     '  if git grep -q REVIEW_SECRET "$commit" --; then',
     "    printf '%s' '" + FINDING + "'",
     "    exit 1",
     "  fi",
     "done",
+    "printf '%s' '" + CLEAN + "'",
     "exit 0",
   ].join("\n") + "\n");
   chmodSync(scanner, 0o755);

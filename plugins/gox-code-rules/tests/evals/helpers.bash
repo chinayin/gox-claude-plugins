@@ -105,6 +105,6 @@ gate_scan_is_clean() {
   command -v betterleaks >/dev/null 2>&1 || skip "betterleaks not installed"
   config="$BATS_TEST_DIRNAME/../../../../../gox-guard/lib/betterleaks.toml"
   [ -f "$config" ] || skip "gox-guard default scan config not found"
-  count="$(betterleaks dir "$WORK" -c "$config" --redact --no-banner --no-color --log-level error -r - -f json | jq 'length')"
+  count="$(betterleaks fs "$WORK" -c "$config" --redact --no-banner --no-color --log-level error -o - | jq '.findings | length')"
   [ "$count" -eq 0 ] || { echo "findings: $count"; false; }
 }

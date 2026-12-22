@@ -4,6 +4,8 @@
 
 ## 仓库维护（未发布）
 
+- `gox-code-rules` 的 mock-secret 评估改用 betterleaks v2 的命令与报告结构（`fs`、`-o -`、`.findings`）。
+
 - 支持 Antigravity CLI（agy）：`gox-code-rules` 与 `gox-guard` 各加 `.antigravity-plugin/plugin.json` 和插件根的 `hooks.json`，按子目录 URL `agy plugin install` 原生安装，不走 agy 对 Claude 插件的转换（转换后 hook 仍按 Claude 协议读写，guard 会静默放行）。SessionStart 在 `hooks.json` 内把原脚本输出转成 `injectSteps`；guard 的 PreToolUse 由 `secrets-antigravity.sh` 薄包装转换 `toolCall.args.CommandLine` / `Cwd` 与 `{decision, reason}`，适配失败一律拒绝。`token-thrift` 不支持。已在 agy 1.5.18 实测提醒注入和含密钥 push 的拦截；插件版本未变。
 
 - `session-nudge.bats` 在 setup 里关闭标准输入：SubagentStart 会读 stdin，不带输入的用例继承到一个不关闭的 stdin 时会一直等待，`make test` 因此卡住过。
@@ -51,6 +53,21 @@ marketplace 新增 `diagram-design`（cathrynlavery/diagram-design，MIT），�
 准入清单与登记见 `docs/THIRD_PARTY.md`。
 
 ## gox-guard
+
+### 0.2.0 — 2026-12-22
+
+需要 betterleaks 2.x（`brew upgrade betterleaks`）。v2 于 2026-12-16 发布稳定版 2.0.3，Homebrew 随之更新；0.1.5 及更早版本仍传 `--log-opts`，在 v2 下解析参数即退出，所有带待推送提交的 push 都被拒绝。
+
+- 扫描改用 v2 接口：待扫提交由 `git rev-list` 列出后经 stdin 传入（`--commit-list-file -`），报告改读 `-o -` 输出的 `{findings, scan}` 结构。拦截文案的行格式不变，`fp=` 改为密钥值的 SHA-256。
+- `.betterleaksignore` 由闸门以 `--ignore-file` 显式传入：v2 不再自动加载。条目格式随之变化，一条放行该值在所有规则、文件和提交中的出现；1.x 的位置指纹不再匹配，扫描器的告警会附在拦截文案里。**已有的忽略文件需要按重新出现的发现逐条换成新的 `fp=`。**
+- 仓库配置里的 `[[allowlists]]` 等 1.x 字段会让 v2 加载失败，push 被拒并带出扫描器错误；需改写为 `filter`。环境变量 `GITLEAKS_CONFIG` / `GITLEAKS_CONFIG_TOML` 不再识别。
+- 版本检查：扫描器版本号为 0.x / 1.x 时，会话开始和 push 前直接提示用户升级，不再让它报一串未知参数。
+- 判定不只看退出码：2.0.3 在配置无法加载、扫描中断时同样退出 1，现在报告写明 `scan.state` 为 `complete` 才采信发现数，否则按扫描器失败拒绝。
+- 在线验证显式关闭（`--validate=false --analyze=false`）：v2 中 `-v` 是验证而非详细输出，且可由环境变量 `BETTERLEAKS_VALIDATE` 打开。
+- 自带 60 秒看门狗：v2 取消了 `--timeout`，而 hook 超时等于放行。
+- 附 `--allow-external-objects`：否则 v2 拒绝读取子模块（`.git/modules/…`）和共享对象库，子模块内的 push 无法扫描。
+- 技能 `secret-triage` 同步：查看被标记行的命令改为直接粘贴发现行；忽略文件与配置的说明按 v2 重写。
+- 在 betterleaks 2.0.3 上验证：`mock-` 放行、仓库配置按值放行、配置加载失败、工作树忽略文件四个真实扫描器回归，以及子模块内的扫描。不再支持 1.x。
 
 ### 0.1.5 — 2026-11-26
 

@@ -90,40 +90,43 @@ docs/                                # 当前设计、兼容边界、第三方�
 
 ## secrets 闸门
 
-`gox-guard/hooks/secrets.sh` 在 `SessionStart` 检查 jq、betterleaks，依赖齐全时给模型一句"push 单独执行"的提示；在 `PreToolUse` 的 Bash 调用中匹配 `git … push`，扫描待推送提交。
+`gox-guard/hooks/secrets.sh` 在 `SessionStart` 检查 jq、betterleaks（需 2.x），依赖齐全时给模型一句"push 单独执行"的提示；在 `PreToolUse` 的 Bash 调用中匹配 `git … push`，扫描待推送提交。
 
 - 直接 Git 调用支持裸 `git` 和末段为 `git` 的字面量路径，包括带空格的引用路径。预筛命中后，`literal-args.jq` 仅为完整的 `echo` / `cat` / `grep` / `rg` 字面量参数、`printf` 的普通文字与 `%s` / `%%` 输出，以及单个 `cat <<'DELIM'` 引用 heredoc 确认文本放行。`printf -v` / `%n`、`rg --pre` / `--hostname-bin` 等可能执行或求值的形式不在此范围。未知程序、组合命令和 shell 展开继续保守检查，不执行输入命令。
 - `lib/literal-args.jq` 只分词字面量参数；`lib/push-scope.sh` 解析 `cd '<repo>' &&`、重复 `-C`、显式源引用和默认 push 配置。源引用解析成提交 ID；`--all`、`--tags`、`--mirror` 分别选分支、tag、全部引用。matching 保守选全部本地分支。最终统一追加 `--not --remotes`，仍按本地远端跟踪引用排除已推送提交，不执行 fetch。
 - push 之后的输出重定向（`2>&1`、指向 `/dev/null`）和由 `;`、`&&`、`|` 引出的后续命令不改变推送内容，解析时只取开头的 push 一段；后续命令里再出现 `push` 则拒绝，避免有一次推送没被扫描。
 - push 之前的组合命令、重定向到文件、后台执行、多行命令、shell 展开、远端组、多冒号 revision 表达式、未知选项及无法解析的仓库/引用均拒绝，并提示把 push 拆开执行；不通过 eval 或 shell 执行用户命令。删除引用不发送新提交，单纯删除直接放行。递归子模块 push（包括配置隐式启用）也拒绝：先逐个推送子模块，再以 `--recurse-submodules=no` 推送父仓库。
-- 没有待扫描提交时不调用扫描器；有发现、扫描器缺失或执行失败时拒绝这次 push。`secrets.sh` 固定输出 Claude 的 `permissionDecision: deny`；`secrets-cursor.sh` 将其转换为 `permission: deny`，原因同时传给用户和模型。阻断通过 JSON 表达，脚本退出码保持 0。
+- 没有待扫描提交时不调用扫描器；有发现、扫描器缺失、版本低于 2.0 或执行失败时拒绝这次 push。`secrets.sh` 固定输出 Claude 的 `permissionDecision: deny`；`secrets-cursor.sh` 将其转换为 `permission: deny`，原因同时传给用户和模型。阻断通过 JSON 表达，脚本退出码保持 0。
 - Cursor 包装兼容顶层 `command` 与原生 `tool_input.command`，将 Shell 的 `working_directory` 归一为 `cwd`，相对路径以输入 `cwd` 为基准。缺 jq 时原始输入仍交给原脚本判断；需要拒绝但无法转换、子脚本非零退出或非空输出无效时，包装输出不依赖 jq 的固定拒绝。正常零输出在 `PreToolUse` 转换为显式 `permission: allow`。Cursor 配置启用 `failClosed: true`，进程启动失败、崩溃、超时或无输出由客户端拦截；空输入也拒绝。pi 继续直接调用 `secrets.sh`，保持其零输出放行约定。
-- 始终启用 `--redact`，不启用扫描器的在线验证。扫描器不由插件安装。
+- 待扫提交由 `git rev-list` 列出，经 stdin 交给 `betterleaks git . --commit-list-file -`，扫描器只看这些提交各自的 diff（合并提交的 diff 不看，与 1.x 一致）。附 `--allow-external-objects`：子模块与共享对象库的 Git 存储在仓库目录之外，扫描器默认拒绝读取。
+- 始终启用 `--redact`，并以 `--validate=false --analyze=false` 显式关闭在线验证（v2 可由环境变量打开）。扫描器不由插件安装，也不由模型升级。
+- 判定不只看退出码：报告的 `scan.state` 为 `complete` 才采信其中的发现数，否则按扫描器失败拒绝。2.0.3 实测在配置无法加载、扫描中断时同样退出 1，与上游文档写的 2 不一致。
+- 扫描 60 秒未结束即终止并拒绝。v2 取消了整体超时参数，而 hook 自身的 90 秒超时等于放行，所以由脚本自带看门狗。
 - `GOX_GUARD_BIN` 可指定扫描器；`GOX_GUARD_SKIP=1` 跳过 push 检查，仅在用户明确要求时使用。
 
-脚本依赖 Bash、jq、Git、betterleaks 和常规命令行工具，并使用临时文件接收扫描错误；不向用户仓库写入文件。人手在终端执行的 push、脚本间接调用等未被匹配的执行方式不在完整覆盖承诺内。Codex 的 hook 信任与运行验证边界见 [CODEX](CODEX.md)。
+脚本依赖 Bash、jq、Git、betterleaks 和常规命令行工具，并使用临时目录接收扫描报告与错误输出；不向用户仓库写入文件。人手在终端执行的 push、脚本间接调用等未被匹配的执行方式不在完整覆盖承诺内。Codex 的 hook 信任与运行验证边界见 [CODEX](CODEX.md)。
 
 ### 扫描器配置与误报处理
 
-betterleaks 1.10 起不再自动发现仓库内的 TOML，由调用方显式选择配置，闸门按以下顺序选择：
+betterleaks 不自动发现仓库内的配置与忽略文件，两者都由调用方显式传入。配置按以下顺序选择：
 
-1. 环境变量 `BETTERLEAKS_CONFIG` / `BETTERLEAKS_CONFIG_TOML`（及 `GITLEAKS_*` 旧名）已设置时，闸门不干预，由扫描器读取。
+1. 环境变量 `BETTERLEAKS_CONFIG` / `BETTERLEAKS_CONFIG_TOML` 已设置时，闸门不干预，由扫描器读取。v2 不再识别 `GITLEAKS_*` 旧名。
 2. 否则仓库根存在 `.betterleaks.toml` 时，以 `-c` 传给扫描器。文件取自工作树，与 `.betterleaksignore` 一致。
 3. 否则以 `-c` 传入插件自带的 `gox-guard/lib/betterleaks.toml`：内置规则加一条 mock 约定。
 
-配置之间是替换而非合并：仓库自带配置时，mock 约定须由该文件自己写上。既无 `[[rules]]` 也无 `[extend]` 的仓库配置会让扫描不检查任何内容，闸门直接拒绝。`.betterleaksignore` 从扫描目录读取，与配置叠加生效：发现被配置、行内注释或忽略文件任一排除即不上报。扫描器不在 PATH 时，可用 `GOX_GUARD_BIN` 指定绝对路径。
+配置之间是替换而非合并：仓库自带配置时，mock 约定须由该文件自己写上。既无 `[[rules]]` 也无 `[extend]` 的仓库配置会让扫描不检查任何内容，闸门直接拒绝。仓库根的 `.betterleaksignore` 以 `--ignore-file` 传入（环境变量 `BETTERLEAKS_IGNORE_FILE` 已设置时不干预），与配置叠加生效：发现被配置、行内注释或忽略文件任一排除即不上报。条目是密钥值的 SHA-256，一条即放行该值在所有规则、文件和提交中的出现；1.x 的位置指纹（`提交:文件:规则:行`）不再匹配，扫描器逐条告警后跳过，告警随拦截文案一并给出。扫描器不在 PATH 时，可用 `GOX_GUARD_BIN` 指定绝对路径。
 
 分工：`.betterleaks.toml` 是团队策略（自定义规则、额外的放行写法），改动由用户决定；`.betterleaksignore` 记录逐条核实过的例外。同一条发现只在一处处理。
 
 mock 约定是固定的：假的密码、token、key 一律以 `mock-` 开头。它分两头落地，互不读取对方：写代码时由 `gox-code-rules` 的会话提醒给出这一句规则，不读扫描器配置；推送前由闸门的默认配置放行值以 `mock-` 开头的发现。规则直接写在提醒里而不做成技能：全文只有一句，做成技能反而多出描述的常驻开销、正文的加载开销和触发不确定性。`secret-triage` 只处理漏网的发现。
 
-默认规则确实会拦这类值（1.10.1 实测：密码字段和带凭证的 URL 里的 `mock-password` 被 `generic-password`、`generic-credential-uri` 报出），所以闸门必须带这条放行；它只按值的开头判断，带 `mock-` 前缀的厂商格式 token 仍会上报，因为匹配从 token 本身开始。必须保留真实格式的值用行内 `betterleaks:allow`。放行写成顶层 `filter` 表达式，1.10.1 实测可用，也是 v2 保留的写法；`[[allowlists]]` 仅 1.x 支持。
+默认规则确实会拦这类值（2.0.3 实测：密码字段和带凭证的 URL 里的 `mock-password` 被 `generic-password`、`generic-credential-uri` 报出），所以闸门必须带这条放行；它只按值的开头判断，带 `mock-` 前缀的厂商格式 token 仍会上报，因为匹配从 token 本身开始。必须保留真实格式的值用行内 `betterleaks:allow`。放行写成顶层 `filter` 表达式；`[[allowlists]]` 等 1.x 字段在 v2 下会让配置加载失败。
 
-betterleaks v2（2026-11-17 为 rc.9，尚未进入 Homebrew）改动了本闸门依赖的接口：报告参数与 JSON 结构、`.betterleaksignore` 改为密钥值的 SHA-256 且不再接受位置指纹。当前脚本只在 1.10.1 上验证，未适配 v2；v2 稳定版发布后闸门会因扫描器报错而拒绝 push，需先适配或用 `GOX_GUARD_BIN` 指向 v1。
+闸门只支持 betterleaks 2.x，在 2.0.3 上验证（2026-12-16 发布，Homebrew 同步提供）。v2 改了提交范围参数、报告参数与 JSON 结构、忽略文件的格式与加载方式，两套接口不兼容，所以不保留 1.x 分支：版本号为 0.x / 1.x 的扫描器在会话开始和 push 前直接提示升级。自行编译的扫描器版本号为 `dev`，不做判断。
 
-拦截结果只返回脱敏后的规则、文件位置、提交与 fingerprint，最多十条；超出时附同一区间的只读重扫命令。裁定与处理步骤只维护在技能 `gox-guard/skills/secret-triage/SKILL.md`，拦截文案保留两句裁定规则并点名该技能；忽略文件与白名单的变更应随代码评审。
+拦截结果只返回脱敏后的规则、文件位置、提交与值指纹，最多十条；超出时附同一批提交的只读重扫命令。裁定与处理步骤只维护在技能 `gox-guard/skills/secret-triage/SKILL.md`，拦截文案保留两句裁定规则并点名该技能；忽略文件与白名单的变更应随代码评审。
 
-除 `mock-` 这一条约定外，插件不携带其他白名单：其余策略属于各仓库的 `.betterleaks.toml`。CI 不经过闸门，也不会自动加载任何配置；在 CI 里扫描的仓库把这条约定写进自己的 `.betterleaks.toml` 并以 `-c .betterleaks.toml` 使用，闸门与 CI 的结果才一致。规则缺口应向 betterleaks 上游反馈。
+除 `mock-` 这一条约定外，插件不携带其他白名单：其余策略属于各仓库的 `.betterleaks.toml`。CI 不经过闸门，也不会自动加载任何配置；在 CI 里扫描的仓库把这条约定写进自己的 `.betterleaks.toml`，并以 `-c .betterleaks.toml`、`--ignore-file .betterleaksignore` 使用，闸门与 CI 的结果才一致。规则缺口应向 betterleaks 上游反馈。
 
 执行 `git add` / `git commit` 后，再单独执行 `git push`，让扫描器看到最终提交。子模块逐个推送后，父仓库使用 `--recurse-submodules=no`。扫描范围与保守拒绝的命令形式见上文。
 

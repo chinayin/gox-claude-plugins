@@ -28,13 +28,16 @@ setup() {
   git -C "$REPO" push -q -u origin main
 }
 
-# stub_betterleaks <exit-code> [json-report]：记录参数，按要求退出，报告打到 stdout（模拟 -r -）
+# stub_betterleaks <exit-code> [json-report]：记录参数与 stdin 传入的提交清单，按要求退出，
+# 报告打到 stdout（模拟 -o -）。不给报告时输出一份扫描完成、无发现的报告。
 stub_betterleaks() {
-  local code="$1" report="${2:-}"
+  local code="$1" report="${2:-$CLEAN}"
   cat > "$STUB_DIR/betterleaks" <<EOF
 #!/usr/bin/env bash
+[ "\$1" = version ] && { echo "${STUB_VERSION:-2.0.3}"; exit 0; }
 echo "\$*" >> "$STUB_LOG"
-[ -n '$report' ] && printf '%s\n' '$report'
+cat > "$STUB_LOG.commits"
+printf '%s\n' '$report'
 exit $code
 EOF
   chmod +x "$STUB_DIR/betterleaks"
@@ -54,7 +57,15 @@ run_pre() {
 EOF
 }
 
-FINDING='[{"RuleID":"aws-access-key","Description":"AWS Access Key","File":"config.txt","StartLine":3,"Commit":"0123456789abcdef","Fingerprint":"0123456789abcdef:config.txt:aws-access-key:3","Secret":"REDACTED"}]'
+# betterleaks v2 的报告：{schema_version, findings, scan}；fingerprint 是密钥值的 SHA-256
+FP="$(printf '%064d' 0 | tr 0 a)"
+CLEAN='{"schema_version":"1","findings":[],"scan":{"state":"complete"}}'
+FINDING='{"schema_version":"1","findings":[{"rule_id":"aws-access-key","match":{"full":"REDACTED","value":"REDACTED","fingerprint":"'"$FP"'"},"attributes":{"git.sha":"0123456789abcdef"},"location":{"path":"config.txt","start_line":3}}],"scan":{"state":"complete"}}'
+
+# many_findings <n>：n 条发现的完整报告
+many_findings() {
+  jq -nc --argjson n "$1" --arg fp "$FP" '{schema_version:"1",findings:[range(0;$n) | {rule_id:"generic-api-key",match:{fingerprint:$fp},attributes:{"git.sha":"abcdef0123456789"},location:{path:"f\(.).txt",start_line:1}}],scan:{state:"complete"}}'
+}
 
 # ---------- PreToolUse: 触发条件 ----------
 
@@ -119,25 +130,116 @@ EOF
   [ -z "$output" ]
 }
 
-@test "scanner is invoked with the not-on-any-remote range, redaction on, validation off" {
+@test "scanner gets exactly the commits no remote has, on stdin; redaction on, validation off" {
   stub_betterleaks 0
   add_ahead_commit
   run_pre "git push"
   args="$(cat "$STUB_LOG")"
-  [[ "$args" == *"git "* ]]
-  head="$(git -C "$REPO" rev-parse HEAD)"
-  [[ "$args" == *"--log-opts=$head --not --remotes"* ]] || { echo "args=$args"; false; }
+  [[ "$args" == "git . --commit-list-file - "* ]] || { echo "args=$args"; false; }
+  [ "$(cat "$STUB_LOG.commits")" = "$(git -C "$REPO" rev-parse HEAD)" ] || { cat "$STUB_LOG.commits"; false; }
   [[ "$args" == *"--redact"* ]]
-  [[ "$args" != *"--validation"* ]]
+  # v2 的 -v 是在线验证，且可由环境变量打开：必须显式关闭
+  [[ "$args" == *"--validate=false --analyze=false"* ]]
+  [[ " $args " != *" -v "* ]]
   [[ "$args" == *"--no-banner"* ]]
+  [[ "$args" == *"-o -"* ]]
 }
 
 @test "git push --all widens the range to every local branch" {
   stub_betterleaks 0
   add_ahead_commit
+  git -C "$REPO" checkout -qb other
+  echo "y=2" > "$REPO/other.txt"
+  git -C "$REPO" add other.txt
+  git -C "$REPO" commit -qm other
+  git -C "$REPO" checkout -q main
   run_pre "git push --all"
-  args="$(cat "$STUB_LOG")"
-  [[ "$args" == *"--branches --not --remotes"* ]] || { echo "args=$args"; false; }
+  [ "$(sort "$STUB_LOG.commits")" = "$(git -C "$REPO" rev-list --branches --not --remotes | sort)" ] || { cat "$STUB_LOG.commits"; false; }
+  [ "$(wc -l < "$STUB_LOG.commits")" -eq 2 ]
+}
+
+@test "repo-root .betterleaksignore is passed explicitly; one chosen through the environment is left to the scanner" {
+  stub_betterleaks 0
+  add_ahead_commit
+  run_pre "git push"
+  [[ "$(cat "$STUB_LOG")" != *"--ignore-file"* ]] || { cat "$STUB_LOG"; false; }
+  printf '%s\n' "$FP" > "$REPO/.betterleaksignore"
+  run_pre "git push"
+  [[ "$(tail -n 1 "$STUB_LOG")" == *" --ignore-file .betterleaksignore "* ]] || { cat "$STUB_LOG"; false; }
+  : > "$STUB_LOG"
+  run env BETTERLEAKS_IGNORE_FILE=/elsewhere PATH="$STUB_DIR:/usr/bin:/bin:/opt/homebrew/bin" bash "$HOOK" PreToolUse <<EOF
+{"tool_name":"Bash","cwd":"$REPO","tool_input":{"command":"git push"}}
+EOF
+  [ -s "$STUB_LOG" ]
+  [[ "$(cat "$STUB_LOG")" != *"--ignore-file"* ]] || { cat "$STUB_LOG"; false; }
+}
+
+@test "betterleaks 1.x: deny and ask for an upgrade, without running a scan" {
+  STUB_VERSION=1.10.1 stub_betterleaks 0
+  add_ahead_commit
+  run_pre "git push"
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e '.hookSpecificOutput.permissionDecision == "deny"'
+  reason="$(echo "$output" | jq -er '.hookSpecificOutput.permissionDecisionReason')"
+  grep -q "brew upgrade betterleaks" <<<"$reason"
+  grep -qi "do not upgrade it yourself" <<<"$reason"
+  grep -q "GOX_GUARD_SKIP=1" <<<"$reason"
+  [ ! -s "$STUB_LOG" ]
+}
+
+@test "a self-built scanner reports its version as dev and is not turned away" {
+  STUB_VERSION=dev stub_betterleaks 0
+  add_ahead_commit
+  run_pre "git push"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ] || { echo "output=$output"; false; }
+  [ -s "$STUB_LOG" ]
+}
+
+@test "exit 0 without a report that says the scan completed is a failure, not a pass" {
+  stub_betterleaks 0 '{"schema_version":"1","findings":[],"scan":{"state":"incomplete"}}'
+  add_ahead_commit
+  run_pre "git push"
+  echo "$output" | jq -e '.hookSpecificOutput.permissionDecision == "deny"'
+  echo "$output" | jq -er '.hookSpecificOutput.permissionDecisionReason' | grep -q "the scanner failed (exit 0)"
+  stub_betterleaks 0 'not a report'
+  run_pre "git push"
+  echo "$output" | jq -e '.hookSpecificOutput.permissionDecision == "deny"'
+}
+
+@test "a scan that outlives the timeout is killed and denies the push" {
+  cat > "$STUB_DIR/betterleaks" <<'EOF'
+#!/usr/bin/env bash
+[ "$1" = version ] && { echo 2.0.3; exit 0; }
+exec sleep 30
+EOF
+  chmod +x "$STUB_DIR/betterleaks"
+  add_ahead_commit
+  SECONDS=0
+  run env GOX_GUARD_SCAN_TIMEOUT=1 PATH="$STUB_DIR:/usr/bin:/bin:/opt/homebrew/bin" bash "$HOOK" PreToolUse <<EOF
+{"tool_name":"Bash","cwd":"$REPO","tool_input":{"command":"git push"}}
+EOF
+  [ "$SECONDS" -lt 10 ] || { echo "took ${SECONDS}s"; false; }
+  [ "$status" -eq 0 ]
+  reason="$(echo "$output" | jq -er '.hookSpecificOutput.permissionDecisionReason')"
+  grep -q "did not finish within 1s" <<<"$reason" || { echo "reason=$reason"; false; }
+  grep -q "GOX_GUARD_SKIP=1" <<<"$reason"
+}
+
+@test "scanner warnings are shown with the findings (e.g. ignore entries in the old format)" {
+  cat > "$STUB_DIR/betterleaks" <<EOF
+#!/usr/bin/env bash
+[ "\$1" = version ] && { echo 2.0.3; exit 0; }
+echo "warning: .betterleaksignore:1: SHA-256 digest must be exactly 64 hexadecimal characters; entry ignored" >&2
+printf '%s\n' '$FINDING'
+exit 1
+EOF
+  chmod +x "$STUB_DIR/betterleaks"
+  add_ahead_commit
+  run_pre "git push"
+  reason="$(echo "$output" | jq -er '.hookSpecificOutput.permissionDecisionReason')"
+  grep -q "Push blocked: 1 potential secret" <<<"$reason" || { echo "reason=$reason"; false; }
+  grep -q "entry ignored" <<<"$reason"
 }
 
 @test "findings (exit 1) deny the push with one line per finding and the verdict rule" {
@@ -149,7 +251,7 @@ EOF
   echo "$output" | jq -e '.hookSpecificOutput.permissionDecision == "deny"'
   reason="$(echo "$output" | jq -er '.hookSpecificOutput.permissionDecisionReason')"
   # 一行一条：规则 文件:行 @提交 fp=指纹
-  grep -qE '^aws-access-key +config.txt:3 +@01234567 +fp=0123456789abcdef:config.txt:aws-access-key:3$' <<<"$reason"
+  grep -qE "^aws-access-key +config.txt:3 +@01234567 +fp=${FP}\$" <<<"$reason"
   # 裁定规则：真密钥删除并轮换 / 误报两个出口 / 绝不加白真值；细则指向随插件发布的技能
   grep -q "rotate" <<<"$reason"
   grep -q "betterleaks:allow" <<<"$reason"
@@ -157,20 +259,21 @@ EOF
   grep -q "Never allowlist a real secret" <<<"$reason"
   grep -q 'skill `secret-triage`' <<<"$reason"
   [ -f "$BATS_TEST_DIRNAME/../skills/secret-triage/SKILL.md" ]
-  # betterleaks 1.10 不自动加载仓库里的 TOML，文案不能把它当成直接可用的出口
+  # 配置是团队策略，由用户决定，文案不能把它当成直接可用的出口
   ! grep -q ".betterleaks.toml" <<<"$reason"
   # 清单完整时不附重扫命令
-  ! grep -q "log-opts" <<<"$reason"
+  ! grep -q "commit-list-file" <<<"$reason"
+  ! grep -q "Scanner warnings" <<<"$reason"
   # 有发现时不提逃生口
   ! grep -q "GOX_GUARD_SKIP" <<<"$reason"
-  # 不回显 Secret 字段
-  ! grep -q '"Secret"' <<<"$reason"
+  # 不回显 match 字段
+  ! grep -q 'REDACTED' <<<"$reason"
   # 单条发现的文案不超过 600 字符
   [ "${#reason}" -lt 600 ] || { echo "reason too long: ${#reason}"; false; }
 }
 
 @test "findings list is capped at 10 with a count of the rest" {
-  many="$(jq -nc '[range(0;14) | {RuleID:"generic-api-key",File:"f\(.).txt",StartLine:1,Commit:"abcdef0123456789",Fingerprint:"abcdef01:f\(.).txt:generic-api-key:1"}]')"
+  many="$(many_findings 14)"
   stub_betterleaks 1 "$many"
   add_ahead_commit
   run_pre "git push"
@@ -178,12 +281,12 @@ EOF
   [ "$(grep -c '^generic-api-key ' <<<"$reason")" -eq 10 ]
   grep -q "and 4 more" <<<"$reason"
   grep -q "Push blocked: 14 potential secret" <<<"$reason"
-  # 截断时给出可直接复制的完整清单命令：同一区间、保持脱敏、不开在线验证，输出格式与上面一致
-  full="$(grep -- '--log-opts=' <<<"$reason")"
+  # 截断时给出可直接复制的完整清单命令：同一批提交、保持脱敏、不开在线验证，输出格式与上面一致
+  full="$(grep -- '--commit-list-file' <<<"$reason")"
   head="$(git -C "$REPO" rev-parse HEAD)"
-  [[ "$full" == *"--log-opts=\"$head --not --remotes\""* ]] || { echo "full=$full"; false; }
+  [[ "$full" == *"git rev-list $head --not --remotes | "* ]] || { echo "full=$full"; false; }
   [[ "$full" == *"--redact"* ]]
-  [[ "$full" != *"--validation"* ]]
+  [[ "$full" == *"--validate=false --analyze=false"* ]]
   run env PATH="$STUB_DIR:/usr/bin:/bin:/opt/homebrew/bin" bash -c "$full"
   [ "$status" -eq 0 ] || { echo "full=$full output=$output"; false; }
   [ "$(grep -c '^generic-api-key  f[0-9]*\.txt:1  @abcdef01  fp=' <<<"$output")" -eq 14 ] || { echo "output=$output"; false; }
@@ -192,14 +295,14 @@ EOF
 # ---------- 仓库内的 .betterleaks.toml ----------
 
 @test "repo .betterleaks.toml is passed to the scanner explicitly, and to the printed full-list command" {
-  many="$(jq -nc '[range(0;11) | {RuleID:"generic-api-key",File:"f\(.).txt",StartLine:1,Commit:"abcdef0123456789",Fingerprint:"abcdef01:f\(.).txt:generic-api-key:1"}]')"
+  many="$(many_findings 11)"
   stub_betterleaks 1 "$many"
   add_ahead_commit
   printf '[extend]\nuseDefault = true\n' > "$REPO/.betterleaks.toml"
   run_pre "git push"
   [[ "$(cat "$STUB_LOG")" == *" -c .betterleaks.toml "* ]] || { cat "$STUB_LOG"; false; }
   reason="$(echo "$output" | jq -er '.hookSpecificOutput.permissionDecisionReason')"
-  grep -- '--log-opts=' <<<"$reason" | grep -q -- ' -c .betterleaks.toml '
+  grep -- '--commit-list-file' <<<"$reason" | grep -q -- ' -c .betterleaks.toml '
 }
 
 @test "no repo config: the plugin's default config is passed; a config chosen through the environment: no -c" {
@@ -221,7 +324,7 @@ EOF
 @test "repo config with neither rules nor [extend] would scan nothing: deny without invoking the scanner" {
   stub_betterleaks 0
   add_ahead_commit
-  printf '[[allowlists]]\ndescription = "mock"\nregexes = ["^mock-"]\n' > "$REPO/.betterleaks.toml"
+  printf 'title = "nothing to scan with"\n' > "$REPO/.betterleaks.toml"
   run_pre "git push"
   [ "$status" -eq 0 ]
   echo "$output" | jq -e '.hookSpecificOutput.permissionDecision == "deny"'
@@ -275,7 +378,7 @@ EOF
 @test "real scanner: a repo config that cannot load denies with the scanner's error" {
   command -v betterleaks >/dev/null 2>&1 || skip "betterleaks is not installed on this machine"
   add_ahead_commit
-  # 1.10.1 加载失败时退出码同样是 1，但没有报告；规则正则写错是其中一种
+  # 2.0.3 加载失败时退出码同样是 1，但没有报告；规则正则写错是其中一种
   printf '[extend]\nuseDefault = true\n\n[[rules]]\nid = "broken"\nregex = "("\n' > "$REPO/.betterleaks.toml"
   run env PATH="/usr/bin:/bin:/opt/homebrew/bin:$(dirname "$(command -v betterleaks)")" bash "$HOOK" PreToolUse <<EOF
 {"tool_name":"Bash","cwd":"$REPO","tool_input":{"command":"git push"}}
@@ -286,7 +389,7 @@ EOF
   ! grep -q "potential secret" <<<"$reason"
 }
 
-@test "real scanner: a fingerprint in the working-tree .betterleaksignore clears a finding in an older pending commit" {
+@test "real scanner: a value fingerprint in the working-tree .betterleaksignore clears a finding in an older pending commit" {
   command -v betterleaks >/dev/null 2>&1 || skip "betterleaks is not installed on this machine"
   printf 'package x\n\nvar c = cfg{Password: "fixture-password"}\n' > "$REPO/a_test.go"  # betterleaks:allow
   git -C "$REPO" add a_test.go
@@ -298,8 +401,10 @@ EOF
 {"tool_name":"Bash","cwd":"$REPO","tool_input":{"command":"git push"}}
 EOF
   reason="$(echo "$output" | jq -er '.hookSpecificOutput.permissionDecisionReason')"
+  grep -q "^generic-password  a_test.go:3  @" <<<"$reason" || { echo "reason=$reason"; false; }
   fp="$(sed -n 's/.* fp=//p' <<<"$reason")"
-  [[ "$fp" == *":a_test.go:generic-password:3" ]] || { echo "reason=$reason"; false; }
+  # v2 的指纹是密钥值的 SHA-256，与 betterleaks fingerprint 的输出一致
+  [ "$fp" = "$(printf 'fixture-password' | betterleaks fingerprint)" ] || { echo "reason=$reason"; false; }  # betterleaks:allow
   # ignore 文件取自工作树（未提交也生效），# 开头为注释
   printf '# verified fixture\n%s\n' "$fp" > "$REPO/.betterleaksignore"
   run env PATH="/usr/bin:/bin:/opt/homebrew/bin:$(dirname "$(command -v betterleaks)")" bash "$HOOK" PreToolUse <<EOF
@@ -309,9 +414,30 @@ EOF
   [ -z "$output" ] || { echo "output=$output"; false; }
 }
 
+@test "real scanner: a push from inside a submodule checkout is scanned (its Git storage lies outside its directory)" {
+  command -v betterleaks >/dev/null 2>&1 || skip "betterleaks is not installed on this machine"
+  SUPER="$BATS_TEST_TMPDIR/super"
+  git init -q -b main "$SUPER"
+  git -C "$SUPER" -c protocol.file.allow=always submodule add -q "$REMOTE" sub
+  SUB="$SUPER/sub"
+  [ -f "$SUB/.git" ]
+  git -C "$SUB" config user.email t@example.com
+  git -C "$SUB" config user.name t
+  printf 'package x\n\nvar c = cfg{Password: "fixture-password"}\n' > "$SUB/a_test.go"  # betterleaks:allow
+  git -C "$SUB" add a_test.go
+  git -C "$SUB" commit -qm fixture
+  run env PATH="/usr/bin:/bin:/opt/homebrew/bin:$(dirname "$(command -v betterleaks)")" bash "$HOOK" PreToolUse <<EOF
+{"tool_name":"Bash","cwd":"$SUB","tool_input":{"command":"git push"}}
+EOF
+  reason="$(echo "$output" | jq -er '.hookSpecificOutput.permissionDecisionReason')"
+  grep -q "Push blocked: 1 potential secret" <<<"$reason" || { echo "reason=$reason"; false; }
+  grep -q "a_test.go:3 " <<<"$reason"
+}
+
 @test "scanner failure (unexpected exit code) denies with the error, not a silent allow" {
   cat > "$STUB_DIR/betterleaks" <<'EOF'
 #!/usr/bin/env bash
+[ "$1" = version ] && { echo 2.0.3; exit 0; }
 echo "fatal: something broke" >&2
 exit 126
 EOF
@@ -328,6 +454,7 @@ EOF
 @test "exit 1 without a report is a scanner failure (e.g. config that cannot load), not findings" {
   cat > "$STUB_DIR/betterleaks" <<'EOF'
 #!/usr/bin/env bash
+[ "$1" = version ] && { echo 2.0.3; exit 0; }
 echo "FTL compiling global filter: unknown name" >&2
 exit 1
 EOF
@@ -382,6 +509,16 @@ EOF
   # 每个会话都会付这一句的开销，必须短；也不能和缺依赖的提示混在一起
   [ "${#ctx}" -lt 160 ] || { echo "context too long: ${#ctx}"; false; }
   ! grep -q "not installed" <<<"$ctx"
+}
+
+@test "SessionStart with betterleaks 1.x: says pushes are blocked until the user upgrades" {
+  STUB_VERSION=v1.10.1 stub_betterleaks 0
+  run env PATH="$STUB_DIR:/usr/bin:/bin:/opt/homebrew/bin" bash "$HOOK" SessionStart
+  [ "$status" -eq 0 ]
+  ctx="$(echo "$output" | jq -er '.hookSpecificOutput.additionalContext')"
+  grep -q "brew upgrade betterleaks" <<<"$ctx"
+  grep -qi "do not upgrade it yourself" <<<"$ctx"
+  [ "${#ctx}" -lt 300 ] || { echo "context too long: ${#ctx}"; false; }
 }
 
 # ---------- 退出码 ----------
@@ -555,8 +692,8 @@ EOF
 }
 
 @test "script never enables validation and always redacts (static check)" {
-  ! grep -q -- '--validation' "$HOOK"
-  grep -q -- '--redact' "$HOOK"
+  grep -q -- '--validate=false --analyze=false --redact' "$HOOK"
+  ! grep -qE -- '--(validate|analyze)( |=true|\))' "$HOOK"
 }
 
 @test "Cursor adapter explicitly allows non-push, no pending commits and deletions without scanning" {

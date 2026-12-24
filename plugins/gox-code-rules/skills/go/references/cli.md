@@ -2,12 +2,12 @@
 # CLI Standards (cobra + gox/cli)
 
 Use [spf13/cobra](https://github.com/spf13/cobra) for command-line parsing.
-Use [gox/cli](https://github.com/chinayin/gox) for startup banner and parameter display.
+Use [gox/cli](https://github.com/chinayin/gox) (optional) for structured startup logging or interactive banners.
 
 ## Framework
 
 - CLI framework: `github.com/spf13/cobra`
-- Startup output: `github.com/chinayin/gox/cli` + `gox/cli/cobra` adapter
+- Startup summary (optional): `github.com/chinayin/gox/cli` + `gox/cli/cobra` adapter
 - Never manually parse `os.Args` (use cobra for all subcommands and flags)
 
 ## Command Structure
@@ -16,9 +16,13 @@ Use [gox/cli](https://github.com/chinayin/gox) for startup banner and parameter 
 package main
 
 import (
+    "log/slog"
+    "os"
+
     "github.com/spf13/cobra"
     "github.com/chinayin/gox/cli"
     clicobra "github.com/chinayin/gox/cli/cobra"
+    "github.com/chinayin/gox/log"
 )
 
 var configPath string
@@ -34,8 +38,16 @@ func init() {
 }
 
 func run(cmd *cobra.Command, args []string) error {
-    adapter := clicobra.NewAdapter(cmd)
-    cli.NewStartupWithAdapter(adapter).
+    // 1. Load config, then initialize gox/log and slog.SetDefault before startup output
+    logger, err := log.New(cfg.Log)
+    if err != nil {
+        return err
+    }
+    defer logger.Close()
+    slog.SetDefault(logger.Logger)
+
+    // 2. Emit startup summary (optional): use Log() for services/K8s, Print() for interactive CLIs
+    cli.NewStartupWithAdapter(clicobra.NewAdapter(cmd)).
         AutoAddFlags("help", "version").
         AddSection(
             cli.NewSection("Configuration").
@@ -43,7 +55,7 @@ func run(cmd *cobra.Command, args []string) error {
         ).
         AddEndpoint("HTTP", cfg.Server.HTTP).
         AddEndpoint("gRPC", cfg.Server.GRPC).
-        Print()
+        Log()
 
     // ... start server
     return nil
@@ -99,29 +111,29 @@ func init() {
 | Short flags only for high-frequency flags | `-c` for `--config` |
 | Bool flags without value | `--server` (not `--server=true`) |
 
-## Startup Banner
+## Startup Output
 
-All microservices must print a banner on startup (using gox/cli):
+Using `gox/cli` is optional. Choose the output form based on how logs are collected:
 
+- **Containerized / K8s microservices (`log.format=json`)**:
+  - **Never** print a multi-line plain-text banner to `stdout` or `stderr` — container log collectors ingest both streams and plain text breaks JSON parsing.
+  - Initialize `gox/log` and call `slog.SetDefault` **before** emitting startup info.
+  - Use `startup.Log()` (or `startup.LogWith(logger)`) to emit a single structured `INFO` record that follows the configured `slog` handler and reuses masked CLI flags, or simply log with `slog.Info("server started", ...)` when `gox/cli` is not needed.
+- **Interactive CLI tools / local console**:
+  - Use `startup.Print()` when a human-readable terminal banner is helpful.
+  - If a service wants both locally and in K8s, branch explicitly on `cfg.Log.Format`:
+
+```go
+if cfg.Log.Format == log.FormatJSON {
+    startup.Log()
+} else {
+    startup.Print()
+}
 ```
-MyApp v1.0.0
---------------------------------------------------------------------------------
 
-Configuration
-  Config:              config/server.yaml
-
-Server Endpoints
-  HTTP:                :8080
-  gRPC:                :9090
-
---------------------------------------------------------------------------------
-Server started successfully
-  Press Ctrl+C to shutdown gracefully
-```
-
-- Use `cli.NewStartupWithAdapter(clicobra.NewAdapter(cmd))` to auto-extract app name and version
-- `AutoAddFlags("help", "version")` excludes meaningless flags
-- Only display flags with non-default values (changed flags)
+- When using `gox/cli`:
+  - Prefer `cli.NewStartupWithAdapter(clicobra.NewAdapter(cmd))` to auto-extract app name, version, and flags.
+  - Call `AutoAddFlags("help", "version")` to exclude boilerplate flags; only non-default (changed) flags are emitted and sensitive values are masked.
 
 ## Version Info
 

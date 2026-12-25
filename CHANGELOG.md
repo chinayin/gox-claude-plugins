@@ -136,7 +136,7 @@ marketplace 新增 `diagram-design`（cathrynlavery/diagram-design，MIT），�
 - `references/rules.md`：服务要暴露 `/metrics`；`gox` 的包清单改为 v1.1.0 实有的包（原文列了不存在的 `trace`、`metrics`、`middleware` 等）。
 - `scaffold` 技能（`references/go.md`）：`.golangci.yml` 启用 `promlinter`；有告警规则的仓库增加 `make alerts-check`，Prometheus 版本钉在 `.prometheus-version`。
 - 新增 `tests/evals/go/`：用例 `metrics` 会启动模型改完的服务、发请求后检查 `/metrics` 和访问日志。首轮结果（Haiku）：带插件最终措辞 3 次均为 10/10，基线 4/9。
-- `run-case.sh` 放行读取插件目录。此前模型用 Read 读技能的 `references/` 会被拒绝，只能不看规则继续写。
+- `run-case.sh` 放行读取插件的 `skills/`（不含评测的评分脚本）。此前模型用 Read 读技能的 `references/` 会被拒绝，只能不看规则继续写。
 
 ### 0.11.1 — 2026-12-25
 

@@ -51,6 +51,15 @@ skill_event() {
   grep -q '"sandbox"' "$STUB_ARGS"
 }
 
+@test "run-case: lets the model read the skills but not the evals" {
+  run bash "$EVALS/run-case.sh" "$CASE" "$OUT"
+  [ "$status" -eq 0 ]
+  local plugin
+  plugin="$(cd "$EVALS/../.." && pwd)"
+  grep -qxF "Read(/${plugin}/skills/**)" "$STUB_ARGS"
+  [ "$(grep -c '^Read(' "$STUB_ARGS")" -eq 1 ]
+}
+
 @test "run-case: --baseline leaves the plugin out; EVAL_MODEL overrides the model" {
   EVAL_MODEL=haiku run bash "$EVALS/run-case.sh" --baseline "$CASE" "$OUT"
   [ "$status" -eq 0 ]

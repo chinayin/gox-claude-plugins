@@ -26,4 +26,7 @@ Branch `feat/go-metrics` (plugin 0.12.0, uncommitted), `claude-haiku-5-5`.
 | Baseline, no plugin | 1 | 4/9: a hand-written HTTP middleware with its own metric names, probes counted, `result="success"`, `promauto` globals, no access log for the panic |
 
 - A fifth run with the second wording is left out: the sandbox refused `Read` on the plugin's
-  `references/`, so the model never saw the rule and said so. `run-case.sh` now allows that path.
+  `references/`, so the model never saw the rule and said so. `run-case.sh` now allows `Read` on the
+  plugin's `skills/`, but not on `tests/evals`, which holds the checks.
+- After that change: one more run of the current wording, 10/10, with no access to `tests/evals`.
+  `triggers.tsv`, one session per query: 3 of 3 passed.

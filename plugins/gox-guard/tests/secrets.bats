@@ -572,6 +572,24 @@ nojq_path() {
   done
 }
 
+@test "jq missing still denies a push on a later or continued line" {
+  P="$(nojq_path)"
+  for input in '{"tool_input":{"command":"git add a\ngit push"}}' \
+    '{"tool_input":{"command":"git \\\n  push origin main"}}' \
+    '{"tool_input":{"command":"git pu\\\nsh origin main"}}' \
+    '{"tool_input":{"command":"# note\\\ngit push"}}'; do
+    run env PATH="$P" bash "$HOOK" PreToolUse <<<"$input"
+    [ "$status" -eq 0 ]
+    echo "$output" | jq -e '.hookSpecificOutput.permissionDecision == "deny"' || { echo "input=$input"; false; }
+  done
+}
+
+@test "the bypass hint says a command prefix does nothing" {
+  P="$(nojq_path)"
+  run env PATH="$P" bash "$HOOK" PreToolUse <<<'{"tool_input":{"command":"git push"}}'
+  echo "$output" | jq -er '.hookSpecificOutput.permissionDecisionReason' | grep -q "prefixing the command does nothing"
+}
+
 @test "jq missing + non-push or GOX_GUARD_SKIP: exit 0, no output" {
   P="$(nojq_path)"
   run env PATH="$P" bash "$HOOK" PreToolUse <<<'{"tool_input":{"command":"git status"}}'

@@ -54,6 +54,13 @@ marketplace 新增 `diagram-design`（cathrynlavery/diagram-design，MIT），�
 
 ## gox-guard
 
+### 0.2.1 — 2026-12-25
+
+- 修复漏扫：`git \` 换行后再写 `push` 时，预筛按行匹配认不出，含密钥的提交会直接放行。现在同时检查接行后的文本，并按它解析推送范围。
+- 修复缺 jq 时的漏拦：JSON 里的 `\n` 未还原，写在第二行及以后的 `git push` 匹配不到。
+- 减少误拦：`git add` / `git commit` / `git log` / `gh pr create`（及 `cd`、`echo`、`cat`、`grep`）的字面量参数里提到 `git push` 不再被拒，支持用 `&&` 相连和 `-m "$(cat <<'EOF' …)"`；同一条命令里真有 push 时仍拒绝。
+- 拦截文案、`secret-triage` 与 DESIGN 写明 `GOX_GUARD_SKIP=1` 须设在启动 agent 的环境里，写在命令前缀不生效。
+
 ### 0.2.0 — 2026-12-22
 
 需要 betterleaks 2.x（`brew upgrade betterleaks`）。v2 于 2026-12-16 发布稳定版 2.0.3，Homebrew 随之更新；0.1.5 及更早版本仍传 `--log-opts`，在 v2 下解析参数即退出，所有带待推送提交的 push 都被拒绝。
@@ -121,6 +128,11 @@ marketplace 新增 `diagram-design`（cathrynlavery/diagram-design，MIT），�
   marketplace。
 
 ## gox-code-rules
+
+### 0.11.1 — 2026-12-25
+
+- `references/cli.md`：`gox/cli` 改为可选；容器 / K8s 服务用 `startup.Log()` 输出一条结构化启动日志，不再打印横幅，交互式 CLI 仍可用 `Print()`。按格式分支时忽略大小写，与 `log.New` 一致。
+- `references/http.md`：`request_id` / `trace_id` 改由 `gox/log` 的 `Options.ContextAttrs` 写入日志，`cli.md` 指向同一处，此前照 `cli.md` 初始化的 HTTP 服务日志没有这两个字段。`ContextHandler` 只留给不依赖 gox 的项目，并补全四个方法：原来的嵌入写法在 `slog.With(...)` 之后会丢字段。
 
 ### 0.11.0 — 2026-12-07
 

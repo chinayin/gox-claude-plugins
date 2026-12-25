@@ -92,7 +92,7 @@ docs/                                # 当前设计、兼容边界、第三方�
 
 `gox-guard/hooks/secrets.sh` 在 `SessionStart` 检查 jq、betterleaks（需 2.x），依赖齐全时给模型一句"push 单独执行"的提示；在 `PreToolUse` 的 Bash 调用中匹配 `git … push`，扫描待推送提交。
 
-- 直接 Git 调用支持裸 `git` 和末段为 `git` 的字面量路径，包括带空格的引用路径。预筛命中后，`literal-args.jq` 仅为完整的 `echo` / `cat` / `grep` / `rg` 字面量参数、`printf` 的普通文字与 `%s` / `%%` 输出，以及单个 `cat <<'DELIM'` 引用 heredoc 确认文本放行。`printf -v` / `%n`、`rg --pre` / `--hostname-bin` 等可能执行或求值的形式不在此范围。未知程序、组合命令和 shell 展开继续保守检查，不执行输入命令。
+- 直接 Git 调用支持裸 `git` 和末段为 `git` 的字面量路径，包括带空格的引用路径。预筛同时看原文和接上行尾反斜杠后的文本，范围解析用后者。预筛命中后，`literal-args.jq` 仅为完整的字面量参数确认文本放行：`cd` / `echo` / `cat` / `grep` / `git add` / `git commit` / `git log` / `gh pr create`（可用 `&&` 相连，其中一个参数可以是 `"$(cat <<'DELIM' …)"`）、单独的 `rg`、`printf` 的普通文字与 `%s` / `%%` 输出，以及单个 `cat <<'DELIM'` 引用 heredoc。`printf -v` / `%n`、`rg --pre` / `--hostname-bin` 等可能执行或求值的形式不在此范围。未知程序、其他组合命令和 shell 展开继续保守检查，不执行输入命令。
 - `lib/literal-args.jq` 只分词字面量参数；`lib/push-scope.sh` 解析 `cd '<repo>' &&`、重复 `-C`、显式源引用和默认 push 配置。源引用解析成提交 ID；`--all`、`--tags`、`--mirror` 分别选分支、tag、全部引用。matching 保守选全部本地分支。最终统一追加 `--not --remotes`，仍按本地远端跟踪引用排除已推送提交，不执行 fetch。
 - push 之后的输出重定向（`2>&1`、指向 `/dev/null`）和由 `;`、`&&`、`|` 引出的后续命令不改变推送内容，解析时只取开头的 push 一段；后续命令里再出现 `push` 则拒绝，避免有一次推送没被扫描。
 - push 之前的组合命令、重定向到文件、后台执行、多行命令、shell 展开、远端组、多冒号 revision 表达式、未知选项及无法解析的仓库/引用均拒绝，并提示把 push 拆开执行；不通过 eval 或 shell 执行用户命令。删除引用不发送新提交，单纯删除直接放行。递归子模块 push（包括配置隐式启用）也拒绝：先逐个推送子模块，再以 `--recurse-submodules=no` 推送父仓库。
@@ -102,7 +102,7 @@ docs/                                # 当前设计、兼容边界、第三方�
 - 始终启用 `--redact`，并以 `--validate=false --analyze=false` 显式关闭在线验证（v2 可由环境变量打开）。扫描器不由插件安装，也不由模型升级。
 - 判定不只看退出码：报告的 `scan.state` 为 `complete` 才采信其中的发现数，否则按扫描器失败拒绝。2.0.3 实测在配置无法加载、扫描中断时同样退出 1，与上游文档写的 2 不一致。
 - 扫描 60 秒未结束即终止并拒绝。v2 取消了整体超时参数，而 hook 自身的 90 秒超时等于放行，所以由脚本自带看门狗。
-- `GOX_GUARD_BIN` 可指定扫描器；`GOX_GUARD_SKIP=1` 跳过 push 检查，仅在用户明确要求时使用。
+- `GOX_GUARD_BIN` 可指定扫描器；`GOX_GUARD_SKIP=1` 跳过 push 检查，仅在用户明确要求时使用；须设在启动 agent 的环境里，写在命令前缀不生效。
 
 脚本依赖 Bash、jq、Git、betterleaks 和常规命令行工具，并使用临时目录接收扫描报告与错误输出；不向用户仓库写入文件。人手在终端执行的 push、脚本间接调用等未被匹配的执行方式不在完整覆盖承诺内。Codex 的 hook 信任与运行验证边界见 [CODEX](CODEX.md)。
 

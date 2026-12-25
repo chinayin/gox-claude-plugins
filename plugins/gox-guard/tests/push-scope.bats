@@ -294,6 +294,70 @@ assert_denied() {
   [ ! -e "$SCAN_LOG" ]
 }
 
+@test "detection: a line continuation inside the push command is still scanned" {
+  commit_fixture REVIEW_SECRET
+  for cmd in \
+    $'git \\\n  push origin main' \
+    $'git -C . \\\n  push origin main' \
+    $'git pu\\\nsh origin main' \
+    $'git push \\\n  origin \\\n  main'; do
+    for hook in "$HOOK" "$CURSOR_HOOK"; do
+      : > "$SCAN_LOG"
+      check_push "$cmd" "$REPO" "$hook"
+      assert_denied
+      [[ "$output" == *"potential secret"* ]] || { echo "cmd=$cmd output=$output"; false; }
+      [ -s "$SCAN_LOG" ]
+    done
+  done
+}
+
+@test "detection: joining lines cannot hide a push after a comment or a heredoc" {
+  commit_fixture REVIEW_SECRET
+  # 注释与引用 heredoc 里的行尾反斜杠不续行，下一行仍会执行。
+  for cmd in \
+    $'# note\\\ngit push origin main' \
+    $'cat <<\'EOF\'\nnote\\\nEOF\ngit push origin main\nEOF' \
+    $'git commit -m "$(cat <<\'EOF\'\nnote\\\nEOF\n)"\ngit push origin main\nEOF\n)"'; do
+    check_push "$cmd"
+    assert_denied || { echo "cmd=$cmd"; false; }
+  done
+}
+
+@test "text: git push mentioned in commit, log and PR arguments is allowed" {
+  commit_fixture REVIEW_SECRET
+  for cmd in \
+    'git commit -m "docs: explain git push"' \
+    "git add -A && git commit -m 'docs: explain git push'" \
+    "cd '$REPO' && git log --oneline --grep='git push'" \
+    'gh pr create --title x --body "then git push again"' \
+    $'git commit -m "$(cat <<\'EOF\'\ndocs: run git push alone\n\n(it\'s "scanned" first; see $HOME)\nEOF\n)"' \
+    $'git add a && git commit -m "$(cat <<\'EOF\'\ndocs: git push\nEOF\n)" --no-edit'; do
+    check_push "$cmd"
+    [ -z "$output" ] || { echo "cmd=$cmd output=$output"; false; }
+    [ ! -e "$SCAN_LOG" ]
+  done
+}
+
+@test "text: a real push or an expansion next to commit text is still denied" {
+  commit_fixture REVIEW_SECRET
+  marker="$BATS_TEST_TMPDIR/must-not-exist"
+  for cmd in \
+    'git commit -m "explain git push" && git push' \
+    'git commit -m "explain git push"; git push' \
+    'git commit -m x && bash -c "git push"' \
+    "git commit -m \"\$(touch '$marker'; git push)\"" \
+    'git -c alias.log="!git push" log' \
+    'git commit -m "&&" && rg --pre "git push" x' \
+    $'git commit -m "$(cat <<\'EOF\'\nnote\nEOF\n)" && git push' \
+    $'git commit -m "$(cat <<\'EOF\'\nnote\nEOF\ngit push\n)"' \
+    $'git commit -m "$(cat <<EOF\n$(git push)\nEOF\n)"' \
+    $'rg "$(cat <<\'EOF\'\n--pre=git push\nEOF\n)" x'; do
+    check_push "$cmd"
+    assert_denied || { echo "cmd=$cmd"; false; }
+  done
+  [ ! -e "$marker" ]
+}
+
 @test "scope: attached -C with a quoted directory still triggers scanning" {
   commit_fixture REVIEW_SECRET
   check_push "git -C'$REPO' push" "$BATS_TEST_TMPDIR"

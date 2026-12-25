@@ -111,3 +111,4 @@ disappear and one that does not must stay.
 
 Commit the changes, then run `git push` as its own command so the scan sees the final commits.
 `GOX_GUARD_SKIP=1` is not a way past findings; use it only when the user explicitly asks.
+The user sets it in the environment that starts the agent; prefixing the command does nothing.

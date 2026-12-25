@@ -38,7 +38,8 @@ func init() {
 }
 
 func run(cmd *cobra.Command, args []string) error {
-    // 1. Load config, then initialize gox/log and slog.SetDefault before startup output
+    // 1. Load config, then initialize gox/log and slog.SetDefault before startup output.
+    //    HTTP services also set ContextAttrs: see references/http.md, "Entry point: wiring gox in"
     logger, err := log.New(cfg.Log)
     if err != nil {
         return err
@@ -124,7 +125,7 @@ Using `gox/cli` is optional. Choose the output form based on how logs are collec
   - If a service wants both locally and in K8s, branch explicitly on `cfg.Log.Format`:
 
 ```go
-if cfg.Log.Format == log.FormatJSON {
+if strings.EqualFold(cfg.Log.Format, log.FormatJSON) { // log.New ignores case too
     startup.Log()
 } else {
     startup.Print()

@@ -101,7 +101,7 @@ slog?" decision to make: whatever the entry point installed **is** the default.
 - The entry point (`main`, or the bootstrap it calls) calls `slog.SetDefault` **exactly once**.
 - **The HTTP layer never calls `slog.SetDefault`, and takes no logger parameter.** A
   `NewServer` that installs its own logger silently overwrites whatever bootstrap installed —
-  its level, its output target, and the `ContextHandler` below go with it, and every
+  its level, its output target, and the `ContextAttrs` below go with it, and every
   `request_id` / `trace_id` attribute stops appearing. There is no error and no warning: the
   last writer just wins.
 - If the project's bootstrap already wires a gox logger, the HTTP layer does **nothing**.
@@ -122,15 +122,15 @@ func run(ctx context.Context, cfg Config) error {
         Level:  goxlog.LevelInfo,
         Format: goxlog.FormatJSON,   // JSON to stdout, for k8s log collection
         Output: goxlog.OutputStdout,
+        // Puts the ctx ids on every record (see "Request ID and Trace Propagation").
+        ContextAttrs: reqctx.LogAttrs,
     })
     if err != nil {
         return err
     }
     defer logger.Close()             // process lifetime
 
-    // Wrap the gox handler so ctx ids land on every record (see "Request ID and Trace
-    // Propagation"), and keep logger.Close() owning the resources.
-    slog.SetDefault(slog.New(ContextHandler{Handler: logger.Handler()}))
+    slog.SetDefault(logger.Logger)
 
     srv := NewServer(cfg.Addr)       // takes no logger, installs nothing
     return srv.Run(ctx)
@@ -141,8 +141,8 @@ Two things that look like details and are not:
 
 - `defer logger.Close()` belongs where the **process** ends. Inside a constructor it closes
   the log file the moment that constructor returns.
-- Wrap `logger.Handler()` rather than reaching for `goxlog.NewWithHandler`: the latter returns
-  a plain `*slog.Logger`, so the `io.Closer` that owns the file handle is lost.
+- Use `Options.ContextAttrs` rather than a hand-written wrapper around `logger.Handler()`: it
+  also survives `slog.With` and `WithGroup`, which an embedded `slog.Handler` does not.
 
 If the project does **not** already depend on gox, do not add the dependency for this — the
 HTTP layer below is byte-identical either way, which is the whole point of routing through
@@ -150,7 +150,31 @@ HTTP layer below is byte-identical either way, which is the whole point of routi
 
 ```go
 base := slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})
-slog.SetDefault(slog.New(ContextHandler{Handler: base}))
+slog.SetDefault(slog.New(ContextHandler{next: base}))
+```
+
+`ContextHandler` is needed only here, because plain slog has no `ContextAttrs`. Implement all
+four methods: embedding `slog.Handler` compiles, but the promoted `WithAttrs` / `WithGroup`
+return the inner handler, so every logger made with `slog.With(...)` silently loses the ids.
+
+```go
+type ContextHandler struct{ next slog.Handler }
+
+func (h ContextHandler) Enabled(ctx context.Context, l slog.Level) bool { return h.next.Enabled(ctx, l) }
+
+func (h ContextHandler) Handle(ctx context.Context, r slog.Record) error {
+    r = r.Clone()
+    r.AddAttrs(reqctx.LogAttrs(ctx)...)
+    return h.next.Handle(ctx, r)
+}
+
+func (h ContextHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+    return ContextHandler{next: h.next.WithAttrs(attrs)}
+}
+
+func (h ContextHandler) WithGroup(name string) slog.Handler {
+    return ContextHandler{next: h.next.WithGroup(name)}
+}
 ```
 
 ### gin's own output must not bypass slog
@@ -328,27 +352,28 @@ func TraceIDFrom(ctx context.Context) (string, bool)
   `go.opentelemetry.io/contrib/instrumentation/github.com/gin-gonic/gin/otelgin`; do not parse
   the header by hand, and do not invent an `X-Trace-Id` — a bespoke header is a standard no
   one else on the wire implements.
-- **Both ids attach to every log record automatically**, through a `slog.Handler` that reads
-  them from ctx. Adding them by hand at each call site guarantees that the records which
-  matter most — the error paths — are the ones that forget:
+- **Both ids attach to every log record automatically**: the handler installed at the entry
+  point calls one function, kept beside the accessors, that reads them from ctx. Adding them by
+  hand at each call site guarantees that the records which matter most — the error paths — are
+  the ones that forget:
 
 ```go
-type ContextHandler struct{ slog.Handler }
-
-func (h ContextHandler) Handle(ctx context.Context, r slog.Record) error {
+// package reqctx
+func LogAttrs(ctx context.Context) []slog.Attr {
+    var attrs []slog.Attr
     if id, ok := RequestIDFrom(ctx); ok {
-        r.AddAttrs(slog.String("request_id", id))
+        attrs = append(attrs, slog.String("request_id", id))
     }
     if id, ok := TraceIDFrom(ctx); ok {
-        r.AddAttrs(slog.String("trace_id", id))
+        attrs = append(attrs, slog.String("trace_id", id))
     }
-    return h.Handler.Handle(ctx, r)
+    return attrs
 }
 ```
 
   This is also why every log call takes the `*Context` form: a plain `slog.Info` carries no
-  ctx and silently drops both ids. The wrapper is installed at the **entry point**, in the
-  same single `slog.SetDefault` call as everything else (see "Logging") — an entry point that
+  ctx and silently drops both ids. `LogAttrs` is wired in at the **entry point**, before the
+  single `slog.SetDefault` call (see "Logging") — an entry point that
   wires a logger without it produces records with no ids at all, and the HTTP layer cannot
   detect or repair that from where it sits.
 - **Outbound calls carry both.** An HTTP or RPC client that drops `traceparent` /

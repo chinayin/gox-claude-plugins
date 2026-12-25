@@ -7,9 +7,9 @@ Use [github.com/chinayin/gox/config](https://github.com/chinayin/gox) (`v1.1.0+`
 > Closer to the running instance = higher priority.
 
 ```text
-config/<app>.yaml (repo defaults)
+config/config.yaml (repo defaults)
   < Remote providers (Nacos, optional)
-    < config/<app>.local.yaml (local dev override, gitignored)
+    < config/config.local.yaml (local dev override, gitignored)
       < ENV overrides
 ```
 
@@ -25,7 +25,7 @@ loader := config.NewLoader(
 defer loader.Close()
 
 var cfg AppConfig
-if err := loader.LoadContext(ctx, "config/server.yaml", &cfg); err != nil {
+if err := loader.LoadContext(ctx, "config/config.yaml", &cfg); err != nil {
     slog.Error("load config failed", "error", err)
     os.Exit(1)
 }
@@ -39,15 +39,21 @@ if err := loader.LoadContext(ctx, "config/server.yaml", &cfg); err != nil {
 ## Struct Definition & Naming (MUST)
 
 - **Keys & tags**: Use `snake_case` YAML keys with `mapstructure` tags (aligned with `.golangci.yml` `tagliatelle`). Add `yaml` tags only if the struct is also decoded by a separate YAML parser.
-- **Single source of truth (no `default` struct tags)**: `gox/config` v1.1.0+ has no `default:"..."` tag support. Put service defaults in the committed `config/<app>.yaml` (or `//go:embed` + `WithDefaultYAML` + `WithOptionalFile` for single-binary CLIs). Leave sensitive fields empty and optional toggles `false`.
+- **Single source of truth (no `default` struct tags)**: `gox/config` v1.1.0+ has no `default:"..."` tag support. Put service defaults in the committed `config/config.yaml` (or `//go:embed` + `WithDefaultYAML` + `WithOptionalFile` for single-binary CLIs). Leave sensitive fields empty and optional toggles `false`.
 - **Strict typing**: `ZeroFields: true`, `WeaklyTypedInput: false`, and `WithStrictKeys()` reject unknown keys, `-1` into `uint`, and empty strings silently becoming `0`.
+- **Group order (SHOULD)**: `server`, `log`, `metrics`, then the business groups, then external dependencies (database, cache, queues, third-party APIs) — the same in the struct and the YAML. Leave out groups the program does not need. A key lives in the group that uses it, not in a shared `common` or `misc`.
 
 ```go
 type AppConfig struct {
     Server struct {
         HTTPAddr    string        `mapstructure:"http_addr"`
+        GRPCAddr    string        `mapstructure:"grpc_addr"`
         ReadTimeout time.Duration `mapstructure:"read_timeout"`
     } `mapstructure:"server"`
+    Log   log.Options `mapstructure:"log"` // gox/log: level, format, output
+    Order struct {
+        PayTimeout time.Duration `mapstructure:"pay_timeout"`
+    } `mapstructure:"order"`
     Database struct {
         DSN          string `mapstructure:"dsn"`
         MaxIdleConns int    `mapstructure:"max_idle_conns"`
@@ -78,11 +84,11 @@ type AppConfig struct {
 config/
 ├── boot.yaml          # optional infra bootstrap (Nacos / KMS)
 ├── boot.local.yaml    # optional local bootstrap override (gitignored)
-├── server.yaml        # main business config (committed, no plaintext secrets)
-└── server.local.yaml  # local override (gitignored)
+├── config.yaml        # main business config (committed, no plaintext secrets)
+└── config.local.yaml  # local override (gitignored)
 ```
 
-- All CLI entry points MUST support `--config=<path>` (default `config/config.yaml` for single-app repos, `config/<app>.yaml` for multi-app repos; see `references/cli.md`).
+- All CLI entry points MUST support `--config=<path>` (default `config/config.yaml`; a repo with more than one program uses `config/<app>.yaml` for each; see `references/cli.md`).
 - In Docker/K8s, mount non-secret YAML via ConfigMap and secrets via Secret files (`${secretfile:...}` or KMS ClientKey) or ENV; never bake `*.local.yaml` into images.
 
 ## Common Pitfalls

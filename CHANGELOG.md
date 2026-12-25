@@ -135,6 +135,8 @@ marketplace 新增 `diagram-design`（cathrynlavery/diagram-design，MIT），�
 - **中间件顺序调整**（`references/http.md`）：由“恢复 → 请求号 → 链路与访问日志”改为“链路与 HTTP 指标 → 请求号 → 访问日志 → 恢复”。恢复放在最外层时，panic 请求既没有指标也没有访问日志，panic 日志还缺 `trace_id`（otelgin v0.73.0 实测）。按旧顺序写的服务需要自行调整。
 - `references/rules.md`：服务要暴露 `/metrics`；`gox` 的包清单改为 v1.1.0 实有的包（原文列了不存在的 `trace`、`metrics`、`middleware` 等）。
 - `scaffold` 技能（`references/go.md`）：`.golangci.yml` 启用 `promlinter`；有告警规则的仓库增加 `make alerts-check`，Prometheus 版本钉在 `.prometheus-version`。
+- 命令命名（`references/cli.md`，只约束新项目）：对外提供网络服务的程序（HTTP API、gRPC、网页、MCP）统一用 `serve` 启动，只有健康检查或 `/metrics` 端口的不算；其他常驻进程按职责命名（`consume`、`worker`）；名词子命令用单数。`--config` 是全局 flag。
+- 目录与配置：一个仓库一个程序 `cmd/<app>/`，单独部署且依赖、权限或镜像不同才拆第二个；配置分组按 server、log、metrics、业务、外部依赖排列；示例里互相矛盾的 `cmd/server/`、`config/server.yaml` 统一为 `cmd/<app>/`、`config/config.yaml`。`scaffold` 的 Dockerfile 模板给有 `serve` 的程序加 `CMD ["serve"]`。
 - 新增 `tests/evals/go/`：用例 `metrics` 会启动模型改完的服务、发请求后检查 `/metrics` 和访问日志。首轮结果（Haiku）：带插件最终措辞 3 次均为 10/10，基线 4/9。
 - `run-case.sh` 放行读取插件的 `skills/`（不含评测的评分脚本）。此前模型用 Read 读技能的 `references/` 会被拒绝，只能不看规则继续写。
 

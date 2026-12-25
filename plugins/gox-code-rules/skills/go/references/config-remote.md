@@ -9,7 +9,7 @@ Core `github.com/chinayin/gox/config` has zero cloud/RPC dependencies. Remote pr
 
 ## Bootstrapping with `config/boot.yaml`
 
-Keep infra connection settings in an optional `config/boot.yaml` so `config/server.yaml` stays pure business config (zero conflict with `WithStrictKeys()`).
+Keep infra connection settings in an optional `config/boot.yaml` so `config/config.yaml` stays pure business config (zero conflict with `WithStrictKeys()`).
 
 ```go
 import (
@@ -51,7 +51,7 @@ kms:
 
 ## Nacos Provider (`config/provider/nacos`)
 
-- **In-memory merge only**: Fetches YAML/JSON bytes and deep-merges into `koanf` in memory (`server.yaml < Nacos < server.local.yaml < ENV`); never overwrites local disk files.
+- **In-memory merge only**: Fetches YAML/JSON bytes and deep-merges into `koanf` in memory (`config.yaml < Nacos < config.local.yaml < ENV`); never overwrites local disk files.
 - **Multiple `data_ids`**: Merged in declared order while sharing a single underlying Nacos client (reference-counted `Close()`); `.json` suffix auto-selects JSON parsing.
 - **Snapshot fallback (`allow_snapshot_fallback`)**: Running services keep config in memory and are unaffected if Nacos goes down. At startup fetch time, `allow_snapshot_fallback: false` (default, recommended for K8s) fails fast instead of serving stale disk snapshots; set `true` (with optional `cache_dir`/`log_dir`) only when ECS offline resilience is explicitly desired.
 - **External pull alternative**: Services that pull config to local disk via CI/InitContainer (e.g. polyglot stacks) do not need this sub-module — read the local file directly with core `gox/config`.

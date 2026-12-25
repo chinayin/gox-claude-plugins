@@ -10,7 +10,23 @@ Use [gox/cli](https://github.com/chinayin/gox) (optional) for structured startup
 - Startup summary (optional): `github.com/chinayin/gox/cli` + `gox/cli/cobra` adapter
 - Never manually parse `os.Args` (use cobra for all subcommands and flags)
 
+## Command Names (new projects)
+
+Do not rename the commands of an existing project to match.
+
+- A program that serves others over the network — HTTP API, gRPC, web pages, MCP — runs as `serve`,
+  even when it is the only command or also runs a scheduler. A port that only exposes health checks
+  or `/metrics` does not count.
+- Any other long-running process is named after its job (`consume`, `worker`); with a single job it
+  may run from the root command. CLI tools have no `serve`.
+- Schema migration is `migrate`. It calls `dbmigrate.Run` (`references/db-migrations.md`).
+- A noun subcommand is singular (`pipe`, not `pipes`) unless there is a specific reason for the
+  plural. Add a verb below it (`pipe create`, `pipe status`) once the resource has more than one
+  operation.
+
 ## Command Structure
+
+A service. The root command only carries the name, version and global flags:
 
 ```go
 package main
@@ -28,18 +44,30 @@ import (
 var configPath string
 
 var rootCmd = &cobra.Command{
-    Use:     "app-server",
+    Use:     "order-svc",
+    Short:   "Order service",
     Version: version,
-    RunE:    run,
+}
+
+var serveCmd = &cobra.Command{
+    Use:   "serve",
+    Short: "Start the HTTP and gRPC servers",
+    Args:  cobra.NoArgs,
+    RunE:  runServe,
 }
 
 func init() {
-    rootCmd.Flags().StringVar(&configPath, "config", "config/server.yaml", "config file path")
+    rootCmd.PersistentFlags().StringVarP(&configPath, "config", "c", "config/config.yaml", "config file path")
+    rootCmd.AddCommand(serveCmd)
 }
 
-func run(cmd *cobra.Command, args []string) error {
-    // 1. Load config, then initialize gox/log and slog.SetDefault before startup output.
+func runServe(cmd *cobra.Command, _ []string) error {
+    // 1. Load config (references/config.md), then initialize gox/log and slog.SetDefault before startup output.
     //    HTTP services also set ContextAttrs: see references/http.md, "Entry point: wiring gox in"
+    cfg, err := loadConfig(cmd.Context(), configPath)
+    if err != nil {
+        return err
+    }
     logger, err := log.New(cfg.Log)
     if err != nil {
         return err
@@ -54,8 +82,8 @@ func run(cmd *cobra.Command, args []string) error {
             cli.NewSection("Configuration").
                 Add("Config", configPath),
         ).
-        AddEndpoint("HTTP", cfg.Server.HTTP).
-        AddEndpoint("gRPC", cfg.Server.GRPC).
+        AddEndpoint("HTTP", cfg.Server.HTTPAddr).
+        AddEndpoint("gRPC", cfg.Server.GRPCAddr).
         Log()
 
     // ... start server
@@ -74,10 +102,11 @@ func main() {
 Subcommands use separate files within the same `cmd/<app>/` directory:
 
 ```
-cmd/server/
+cmd/<app>/
 ├── main.go          # rootCmd + main()
-├── config.go        # config struct definition
-├── run.go           # main service logic (rootCmd.RunE)
+├── config.go        # config struct + loadConfig
+├── serve.go         # serve subcommand: wiring, routes, shutdown
+├── migrate.go       # migrate subcommand
 └── ca.go            # ca subcommand (ca init / ca issue)
 ```
 
@@ -106,11 +135,11 @@ func init() {
 
 | Rule | Example |
 |------|---------|
-| Global flags use PersistentFlags | `rootCmd.PersistentFlags().StringVar(&configPath, "config", ...)` |
+| Global flags use PersistentFlags | `rootCmd.PersistentFlags().StringVarP(&configPath, "config", "c", ...)` |
 | Subcommand flags use Flags | `caIssueCmd.Flags().StringVar(&name, "name", ...)` |
 | Flag names use kebab-case | `--ca-dir`, `--node-id` |
 | Short flags only for high-frequency flags | `-c` for `--config` |
-| Bool flags without value | `--server` (not `--server=true`) |
+| Bool flags without value | `--force` (not `--force=true`) |
 
 ## Startup Output
 

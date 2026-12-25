@@ -210,7 +210,7 @@ the next section. Use `c.FullPath()` for the route — the **registered template
 
 ## Routing (MUST)
 
-- **All routes are registered in one place** (`cmd/<app>/run.go`), not self-registered from
+- **All routes are registered in one place** (`cmd/<app>/serve.go`), not self-registered from
   inside handler packages. Reason is security, not taste: "which endpoints are behind the
   authz middleware" must be answerable by reading one file, not by grepping ten packages.
   Avoid the `RegisterRoutes(g *gin.RouterGroup)` pattern for that reason.

@@ -246,8 +246,12 @@ COPY --chown=nonroot:nonroot config/config.yaml /app/config/config.yaml
 EXPOSE 8000 9000
 
 ENTRYPOINT ["/app/<app>"]
+CMD ["serve"]
 ```
 
+- `CMD ["serve"]` is only for a program that has a `serve` command (the `go` skill's CLI
+  reference, "Command Names"). For any other long-running program put its own command there, or
+  leave `CMD` out when it runs from the root command.
 - `CC_REGISTRY_MIRROR` is the build argument the CI image job passes; locally `make docker` sets
   it to the public registry.
 - The image runs as `nonroot`, so everything copied in is `--chown=nonroot:nonroot`. A directory

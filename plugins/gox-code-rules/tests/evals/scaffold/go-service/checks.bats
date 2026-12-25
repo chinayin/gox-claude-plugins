@@ -58,6 +58,12 @@ setup() {
   [ "$status" -ne 0 ]
 }
 
+@test "image does not start a serve command the program does not have" {
+  # 模板里的 CMD ["serve"] 只给有 serve 子命令的程序；fixture 的 main.go 没有
+  run grep -nE '^(CMD|ENTRYPOINT).*serve' "$WORK/Dockerfile"
+  [ "$status" -ne 0 ]
+}
+
 @test ".dockerignore is an allowlist that lets dist/ through" {
   [ "$(grep -vE '^[[:space:]]*(#|$)' "$WORK/.dockerignore" | head -n 1)" = '**' ]
   grep -qE '^!dist/' "$WORK/.dockerignore"

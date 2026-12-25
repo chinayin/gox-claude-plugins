@@ -8,6 +8,11 @@ Wire contracts for HTTP (RESTful, versioning, unified body, health probes) stay 
 
 ## Project Structure
 
+**One program per repo, in `cmd/<app>/`** (new projects; do not rename the directories of an
+existing one). Its HTTP server, migrations and jobs are subcommands of that program (naming:
+`references/cli.md`). Add a second program (`cmd/<app>-worker/`) only when it is deployed separately
+**and** needs different dependencies, permissions or image.
+
 CLI tools use standard layout:
 
 ```
@@ -24,6 +29,7 @@ bin/                  - build output (gitignored)
 Business microservices use DDD layout (organize by aggregate root, not tech layer):
 
 ```
+cmd/<app>/            - entry point, assembly only
 internal/
   <aggregate>/        - domain aggregate
     domain.go         - entity, value object, repository interface

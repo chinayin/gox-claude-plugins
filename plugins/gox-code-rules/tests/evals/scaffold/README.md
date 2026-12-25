@@ -36,6 +36,8 @@ One run per arm for the cases, so those are single samples, not rates.
   machine. The skill said where the value comes from but not what to do when that source is out of
   reach. It now says to leave the file unwritten and report it, and the check asks for exactly
   that. Two more runs with the rule in place: 14/14 both, no version file, the gap reported.
+- 2026-12-26, after the Dockerfile template gained `CMD ["serve"]` and `go-service` a check that a
+  program without `serve` does not get it: one Haiku run with the plugin, 15/15.
 - Trigger queries, first round: 36/36 sessions matched (the 12 queries the table held then, 3
   sessions each).
 - The `shell` and `bashly` queries were rerun on the same model to see whether the new `scaffold`

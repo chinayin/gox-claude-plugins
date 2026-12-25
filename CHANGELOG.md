@@ -129,6 +129,15 @@ marketplace 新增 `diagram-design`（cathrynlavery/diagram-design，MIT），�
 
 ## gox-code-rules
 
+### 0.12.0 — 2026-12-25
+
+- `go` 技能新增 `references/metrics.md`：HTTP 指标由已强制的 `otelgin` 接 OTel 的 Prometheus 导出器产出（`http_server_request_duration_seconds`），业务指标用 `client_golang`，两者共用一个注入的注册表；另含命名、标签取值、类型选择、各类服务的最低指标、告警规则与测试。规则只约束新增指标，不要求改存量名字。
+- **中间件顺序调整**（`references/http.md`）：由“恢复 → 请求号 → 链路与访问日志”改为“链路与 HTTP 指标 → 请求号 → 访问日志 → 恢复”。恢复放在最外层时，panic 请求既没有指标也没有访问日志，panic 日志还缺 `trace_id`（otelgin v0.73.0 实测）。按旧顺序写的服务需要自行调整。
+- `references/rules.md`：服务要暴露 `/metrics`；`gox` 的包清单改为 v1.1.0 实有的包（原文列了不存在的 `trace`、`metrics`、`middleware` 等）。
+- `scaffold` 技能（`references/go.md`）：`.golangci.yml` 启用 `promlinter`；有告警规则的仓库增加 `make alerts-check`，Prometheus 版本钉在 `.prometheus-version`。
+- 新增 `tests/evals/go/`：用例 `metrics` 会启动模型改完的服务、发请求后检查 `/metrics` 和访问日志。首轮结果（Haiku）：带插件最终措辞 3 次均为 10/10，基线 4/9。
+- `run-case.sh` 放行读取插件目录。此前模型用 Read 读技能的 `references/` 会被拒绝，只能不看规则继续写。
+
 ### 0.11.1 — 2026-12-25
 
 - `references/cli.md`：`gox/cli` 改为可选；容器 / K8s 服务用 `startup.Log()` 输出一条结构化启动日志，不再打印横幅，交互式 CLI 仍可用 `Print()`。按格式分支时忽略大小写，与 `log.New` 一致。

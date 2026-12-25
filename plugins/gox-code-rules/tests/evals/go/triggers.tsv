@@ -1,0 +1,3 @@
+go	go/metrics/fixture	给创建订单加一个失败次数的 Prometheus 指标
+go	go/metrics/fixture	给这个服务写一条告警规则：创建订单失败率超过一半就报警
+none	-	Grafana 里 rate 和 increase 有什么区别？

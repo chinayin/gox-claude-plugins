@@ -129,6 +129,7 @@ tests), see `references/http.md`.
 - Service ports: HTTP `:8000` (PORT), gRPC `:9000` (GRPC_PORT)
 - Health checks: `/health/live` (liveness), `/health/ready` (readiness)
 - Tracing: propagate Trace ID across services
+- Metrics: every service exposes `/metrics` for Prometheus (`references/metrics.md`)
 - Rate limiting and circuit breaker for all inbound endpoints
 
 ## Project Structure
@@ -147,8 +148,8 @@ Examples: `references/code-style.md`.
 
 ## gox Library
 
-Use github.com/chinayin/gox for:
-log, config, discovery, trace, metrics, middleware, transport, utils
+Use github.com/chinayin/gox for: log, config, cli, idgen, validator. It has no trace,
+metrics or middleware package; those are wired as `references/http.md` and `references/metrics.md` show.
 
 ## Scaffold Files and Docs (MUST)
 

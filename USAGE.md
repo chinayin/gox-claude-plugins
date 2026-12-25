@@ -40,7 +40,7 @@
 | 技能 | 调用名 | 自动触发条件 | 内容 |
 |---|---|---|---|
 | 通用工程准则 | `/gox-code-rules:engineering` | nudge + 描述匹配(无文件限定) | Karpathy 行为准则:先想后写、简单优先、外科手术式改动、目标驱动 |
-| Go 规范 | `/gox-code-rules:go` | 任务涉及 Go(nudge + description 驱动模型自调;`paths` 仅为声明,见下) | Go 架构/编码 + CLI(cobra)/配置(gox/config)/迁移(goose),正文在 `references/` 按需读 |
+| Go 规范 | `/gox-code-rules:go` | 任务涉及 Go(nudge + description 驱动模型自调;`paths` 仅为声明,见下) | Go 架构/编码 + CLI(cobra)/配置(gox/config)/迁移(goose)/指标(Prometheus),正文在 `references/` 按需读 |
 | 前端规范 | `/gox-code-rules:frontend` | 前端任务，通过 description 引导模型调用 | React/Vue/TS/JS/样式/状态管理(**骨架,正文 TODO 待填**) |
 | Shell 规范 | `/gox-code-rules:shell` | 任务涉及 Shell 脚本(机制同上) | bash/CLI 脚本约定:stdout·stderr 分流、状态前缀、标准 flag、退出码、`test.sh` 自测(单文件 SKILL.md,无 references) |
 | bashly 规范 | `/gox-code-rules:bashly` | 项目含 `bashly.yml`，或用户明确要求用 bashly；模型不自行选用 | bashly 生成的 CLI：`settings.yml`、生成产物入库、命令文件与 lib 分工、子命令共用 flag、bats 测试；通用输出约定引用 shell 技能(单文件 SKILL.md,无 references) |
@@ -64,6 +64,7 @@
 | 加命令行参数 | `用 cobra 给 cmd/server 加个 --port flag` | go → `references/cli.md` |
 | 读配置 | `这个服务从配置里读 PORT,用 gox/config` | go → `references/config.md` |
 | 数据库迁移 | `用 goose 给 users 表加一版迁移` | go → `references/db-migrations.md` |
+| 指标与告警 | `给下单接口加上 Prometheus 指标` | go → `references/metrics.md` |
 | 时间列/时区 | `新表的时间列用 DATETIME 还是 epoch` / `这个 upsert 的 updated_at 没更新` | go → `references/time-and-timezone.md` |
 | 新建项目骨架 | `给这个 Go 项目补齐 Makefile / golangci / CI` | scaffold → `references/go.md` + CI 对应的一份 |
 | 发版/打镜像 | `给这个服务加 goreleaser 和 Dockerfile` / `今天第二次发版 tag 打什么` | scaffold |

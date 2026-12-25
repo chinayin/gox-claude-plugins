@@ -56,7 +56,8 @@ CMD=(claude -p "${PROMPT}" --model "${EVAL_MODEL:-sonnet}" --setting-sources pro
   --settings '{"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":true,"allowUnsandboxedCommands":false}}'
   --output-format stream-json --verbose)
 if [ "${BASELINE}" -eq 0 ]; then
-  CMD+=(--plugin-dir "${PLUGIN_DIR}")
+  # 技能的 references/ 在工作目录之外，不放行的话 Read 会被拒绝，模型只能不看规则继续写
+  CMD+=(--plugin-dir "${PLUGIN_DIR}" --allowedTools "Read(/${PLUGIN_DIR}/**)")
 fi
 
 cd "${OUT_DIR}/work"

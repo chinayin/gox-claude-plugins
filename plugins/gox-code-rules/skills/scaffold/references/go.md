@@ -64,6 +64,7 @@ linters:
     - gocyclo
     - gocognit
     - revive
+    - promlinter # Prometheus metric names; reports nothing in a repo without metrics
   settings:
     # Each limit reports a function above the number; they are the limits in the `go` skill's
     # baseline rules ("Code Quality")
@@ -169,6 +170,18 @@ docker: release ## Build the image locally from dist/
 - The version variables are `main.version`, `main.commit` and `main.date` (the `go` skill's CLI
   reference, "Version Info"); `.goreleaser.yaml` injects the same three.
 - A library with no binary drops `build`, `run`, `release`, `docker` and the goreleaser lines.
+- A repo with `deploy/prometheus/alerts.yml` adds the target below and lists it in `.PHONY`. The
+  Prometheus version is pinned in a root `.prometheus-version` (`v3.x.y`), like the other tools. It
+  needs Docker, so it is not part of `check`:
+
+  ```makefile
+  PROMTOOL = docker run --rm --entrypoint promtool -v "$(CURDIR)/deploy/prometheus:/r:ro" \
+  	prom/prometheus:$$(cat .prometheus-version)
+
+  alerts-check: ## Validate Prometheus alert rules and run their unit tests
+  	@$(PROMTOOL) check rules /r/alerts.yml
+  	@$(PROMTOOL) test rules /r/alerts_test.yml
+  ```
 - Optional extras: `generate` (buf), `migrate`, `dev-deps` / `dev-down` for local dependencies.
 
 ## .goreleaser.yaml

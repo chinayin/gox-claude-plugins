@@ -1,6 +1,6 @@
 # Skill evals
 
-Manual evaluation of the `shell`, `bashly` and `scaffold` skills with a real model. It is separate from
+Manual evaluation of the `go`, `shell`, `bashly` and `scaffold` skills with a real model. It is separate from
 `make test`: a model run costs money and differs each time, so Bats only grades what a run
 produced. `../evals.bats` covers the two runner scripts with a stub model and does run in
 `make test`.
@@ -10,6 +10,7 @@ each holds its cases, its trigger queries (skills only) and its results:
 
 ```
 run-case.sh  run-trigger.sh  helpers.bash
+go/      metrics/                          triggers.tsv  README.md
 shell/   glue/  cleanup/  multi-command/   triggers.tsv  README.md
 bashly/  new-cli/  add-command/            triggers.tsv  README.md
 scaffold/  go-service/  github-ci/         triggers.tsv  README.md

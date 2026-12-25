@@ -42,7 +42,7 @@ a rule that can be applied blindly. Adopt:
 - `gin.WrapH` as a migration seam
 - the official `gin-contrib` org where it does not overlap our own layers: `cors`, `gzip`,
   `pprof`
-- `otelgin` for trace context; `LoggerConfig.SkipPaths` as the pattern for skipping probes
+- `otelgin` for trace context and HTTP metrics; `LoggerConfig.SkipPaths` as the pattern for skipping probes
 
 Do **not** adopt — each conflicts with a rule in this file:
 
@@ -71,7 +71,8 @@ func NewServer(addr string) *Server {
     engine.RedirectFixedPath = false     // no case/slash "fixing" redirects
     engine.HandleMethodNotAllowed = true // wrong method is 405, not 404
     // See "Logging" and "Request ID and Trace Propagation" for each of these.
-    engine.Use(Recovery(), RequestID(), otelgin.Middleware(serviceName), AccessLog())
+    // Order matters, see "Middleware". The otelgin options are in metrics.md → "Wiring".
+    engine.Use(otelgin.Middleware(serviceName, otelOpts...), RequestID(), AccessLog(), Recovery())
 
     srv := &http.Server{
         Addr:              addr,
@@ -440,19 +441,25 @@ if s := c.Request.URL.Query().Get("date"); s != "" {
 
 ## Middleware (MUST)
 
-Every HTTP service has these five, in this order:
+Every HTTP service has these six, in this order:
 
-1. **Recovery** — a handler panic becomes a 500 in the **unified error body**. Use
+1. **Trace + HTTP metrics** — `otelgin.Middleware`; its metrics options are in `metrics.md`.
+2. **Request ID** — see "Request ID and Trace Propagation".
+3. **Access log** — the slog middleware from "Logging". slog only; never a second logging library.
+4. **Recovery** — a handler panic becomes a 500 in the **unified error body**. Use
    `gin.CustomRecovery(func(c *gin.Context, recovered any) { ... })` and call `WriteErr`
    inside: it keeps gin's panic capture and its broken-pipe / connection-reset detection and
    replaces only the response body. Hand-rolled recovery middleware routinely loses the
    latter and turns a client disconnect into a logged 500.
-2. **Request ID** — see "Request ID and Trace Propagation".
-3. **Access log + trace** — `otelgin.Middleware` plus the slog access-log middleware from
-   "Logging". slog only; never a second logging library.
-4. **Auth / permission scope** — see the ctx rule above.
-5. **Inbound rate limit + circuit breaker** — `rules.md` requires this for all inbound
+5. **Auth / permission scope** — see the ctx rule above.
+6. **Inbound rate limit + circuit breaker** — `rules.md` requires this for all inbound
    endpoints. Out-bound client limiters do not satisfy it.
+
+**Recovery sits inside the first three, not outermost.** A panic unwinds straight through every
+middleware between the handler and Recovery, skipping whatever they do after `c.Next()`. With
+Recovery outermost, a panicking request gets its 500 but leaves no metric and no access-log
+record, and the panic's own log line has no `trace_id`. `gin.Default()` uses the same order:
+logger first, then recovery.
 
 **A middleware-contract violation is a 500, never a silent degradation.** If a handler
 requires a permission scope and ctx has none, the route is missing its middleware — that is

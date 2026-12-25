@@ -1,6 +1,6 @@
 ---
 name: go
-description: Team Go microservice architecture and coding standards. Use this whenever designing or writing Go code in this repo — HTTP services and handlers (gin), CLI commands (cobra), configuration (gox/config), or database migrations (goose). Consult it any time you touch Go code or plan a Go module — including small changes like reading a single environment variable, secret, or config value — even if the user never says "standards".
+description: Team Go microservice architecture and coding standards. Use this whenever designing or writing Go code in this repo — HTTP services and handlers (gin), CLI commands (cobra), configuration (gox/config), database migrations (goose), or Prometheus metrics and alert rules. Consult it any time you touch Go code or plan a Go module — including small changes like reading a single environment variable, secret, or config value — even if the user never says "standards".
 paths: "**/*.go, go.mod, go.work, go.sum"
 ---
 
@@ -19,6 +19,7 @@ Follow team conventions when writing or designing Go code in this repo. **Reply 
 | Designing/writing CLI commands under `cmd/**` (cobra + gox/cli) | `references/cli.md` |
 | Configuration loading (`config/**`, `main.go`/`config.go`, `bootstrap/`, gox/config, duration fields) | `references/config.md` |
 | Remote config & secret providers (`boot.yaml`, Nacos, AliCloud KMS) | `references/config-remote.md` |
+| Metrics: `/metrics`, adding or naming a metric, choosing labels, `client_golang` / OTel metrics, alert rules in `deploy/prometheus/` | `references/metrics.md` |
 | Database migrations / schema (`migrations/`, `dbmigrate/`, `store.go`, `*migrate*`, `*migration*`, `*schema*`, goose) | `references/db-migrations.md` |
 | Time **persisted or crossing a system boundary**: time/date columns (`DATETIME` vs epoch), GORM `autoCreateTime`/`autoUpdateTime`, DSN `loc`/`time_zone`, parsing external timestamps, time fields in API contracts, daily cutoff / timezone logic. In-process time (durations, timers, `time.Since`, sleeps) does NOT need this | `references/time-and-timezone.md` |
 
